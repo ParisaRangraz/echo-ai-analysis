@@ -23,3 +23,5 @@ checkpoints/
 
 # OS
 .DS_Store
+# Training run outputs (train.py)
+runs/
