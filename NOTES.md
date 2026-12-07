@@ -812,3 +812,117 @@ on: the quantized model was smaller and slightly less accurate, and also slower.
   trained models are saved to disk, so evaluation does not require retraining.
 - **Long runs write results to CSV after every patient** and save a model
   checkpoint after every epoch, so hours of computation survive an interruption.
+
+---
+
+## v2: repeating the architecture comparison with seeds (branch `v2-experiments`)
+
+Started 2026-12-07. Everything in this section is on the validation split
+(50 patients). The test split has not been read.
+
+### Why
+
+The earlier comparison (U-Net 0.947 vs PVTv2-RTA 0.951 LV Dice, 4CH) came from
+one training run per model, with no fixed seed. A difference of 0.004 cannot be
+interpreted without knowing how much a single model moves between runs.
+
+### What was added
+
+- `train.py`: one training script for all four models, with `--seed`,
+  `--train-fraction` (patient-level, nested subsets), GPU support, and
+  validation Dice recorded after every epoch. Defaults match the earlier
+  scripts (15 epochs, batch 8, same loss and learning rates).
+- `data/subsets.py` and `tests/test_subsets.py`: patient-level subset
+  selection and 11 tests for it.
+
+### Check that the new code matches the old
+
+`python train.py --model unet --eval-only --weights models/unet_ed_both_views.pt`
+on the existing U-Net weights gave 4CH LV 0.947, myocardium 0.871, LA 0.866,
+the same as the README table (2CH: 0.943, 0.865, 0.853; mean 0.8907). The new
+evaluation code therefore reproduces the old numbers.
+
+### Stage 2: four models x three seeds (0, 1, 2), 15 epochs, 100 % of patients
+
+Run on Kaggle (Tesla T4), about 3.5 minutes per run. Mean Dice over the three
+structures and both views; mean +/- standard deviation over seeds.
+
+| Model | Last epoch | Mean of epochs 11-15 |
+|---|---|---|
+| U-Net | 0.8994 +/- 0.0039 | 0.8950 +/- 0.0027 |
+| PVTv2 (attention gate) | 0.9011 +/- 0.0037 | 0.9040 +/- 0.0014 |
+| PVTv2-RTA | 0.9040 +/- 0.0021 | 0.9049 +/- 0.0006 |
+| PVTv2-RTA-transformer | 0.9033 +/- 0.0034 | 0.9039 +/- 0.0017 |
+
+LV Dice, 4CH, last epoch: 0.9453 +/- 0.0047, 0.9467 +/- 0.0042,
+0.9480 +/- 0.0010, 0.9503 +/- 0.0012.
+
+### What it shows
+
+- **Last-epoch numbers do not separate the models.** The ranges across seeds
+  overlap for every pair.
+- **Part of the noise is epoch-to-epoch.** Within one run, mean Dice moves by
+  about 0.003-0.005 (standard deviation) over the last five epochs, and LA Dice
+  by about 0.01. Reporting the last epoch alone is therefore partly luck.
+- **Averaged over epochs 11-15, the three PVTv2 models are above the U-Net by
+  about 0.009 mean Dice**, and each PVTv2 seed is above each U-Net seed. The
+  gain is mostly in myocardium and left atrium, not in the LV cavity. With
+  three seeds this is moderate evidence, not proof.
+- **The three PVTv2 decoders are indistinguishable** (0.9040, 0.9049, 0.9039).
+  The earlier conclusion that reverse attention improves on the attention gate
+  was drawn from one run per model and is not supported by three.
+- **The U-Net had not converged at 15 epochs.** Its best epoch was 14 or 15 in
+  every run; the PVTv2 models peaked between epochs 9 and 14. Some of the gap
+  to the U-Net may therefore be a training-length effect.
+
+### Consequences for the README (to apply when v2 is merged)
+
+- Replace single-run validation numbers with mean +/- SD over seeds.
+- Withdraw or soften the claim that reverse attention beats the attention gate.
+- State the U-Net vs PVTv2 difference as about 0.009 mean Dice, mostly outside
+  the LV cavity, with the caveats above.
+
+### Open decisions
+
+- Number of epochs for all later experiments. A 40-epoch run of U-Net and
+  PVTv2-RTA (seed 0) is being used to decide.
+- Which PVTv2 variant to carry forward. Proposed: PVTv2-RTA, because the ONNX
+  and Docker path is built on it and no variant is measurably better.
+- How to report a run: last epoch, mean of the last five, or best-on-validation
+  (the last is optimistic when reported on the same split).
+
+Raw outputs: `stage2_results.zip` from the Kaggle notebook (config, per-epoch
+metrics and final scores for each run; no model weights).
+
+### 40-epoch check (seed 0, validation only)
+
+One run each of U-Net and PVTv2-RTA for 40 epochs, to choose the training
+length. Mean Dice (3 structures, both views) averaged over blocks of five
+epochs; the SD is across the epochs inside the block. The log line for U-Net
+epoch 24 was lost, so that block has four values.
+
+| Epochs | U-Net | SD | PVTv2-RTA | SD | Difference |
+|---|---|---|---|---|---|
+| 11-15 | 0.8920 | 0.0090 | 0.9041 | 0.0015 | 0.0121 |
+| 16-20 | 0.8936 | 0.0110 | 0.9054 | 0.0034 | 0.0119 |
+| 21-25 | 0.8980 | 0.0051 | 0.9099 | 0.0013 | 0.0120 |
+| 26-30 | 0.8969 | 0.0043 | 0.9095 | 0.0015 | 0.0126 |
+| 31-35 | 0.8982 | 0.0031 | 0.9087 | 0.0011 | 0.0105 |
+| 36-40 | 0.9007 | 0.0010 | 0.9098 | 0.0014 | 0.0091 |
+
+- Both models flatten at about epoch 21. PVTv2-RTA stays between 0.907 and
+  0.912 from epoch 21 to 40 while its training loss falls from 0.07 to 0.04:
+  no drop from overfitting. U-Net gains about 0.003 more by epoch 40.
+- 15 epochs was too short for both models, not only for U-Net.
+- The gap stays between 0.009 and 0.013 in every block, so it is not explained
+  by U-Net being under-trained. One seed only.
+- Best-on-validation is optimistic: U-Net best epoch 0.9037 against a plateau
+  mean of about 0.898.
+
+Rule adopted for later experiments (2026-12-07): 30 epochs for every model;
+the reported number of a run is the mean of its last five epochs (26-30), then
+mean and SD over three seeds. Best-on-validation is not reported. For the
+label-fraction experiments the number of optimiser steps, not epochs, may need
+to be held fixed; to be decided at that stage.
+
+Raw outputs: `e40_results.zip`.
