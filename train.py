@@ -14,6 +14,7 @@ Dice loss, Adam at 1e-3 for the U-Net, and 1e-4 (pretrained encoder) / 1e-3
 Examples
     python train.py --model unet
     python train.py --model pvt_rta --seed 2 --train-fraction 0.25
+    python train.py --model convnext_panecho --epochs 30
     python train.py --model unet --eval-only --weights models/unet_ed_both_views.pt
 
 Each run writes to runs/<name>/:
@@ -50,7 +51,8 @@ from losses import CombinedLoss
 from metrics import dice_score
 from subsets import indices_for_patients, select_patients
 
-MODEL_NAMES = ("unet", "pvt", "pvt_rta", "pvt_rta_transformer")
+MODEL_NAMES = ("unet", "pvt", "pvt_rta", "pvt_rta_transformer",
+               "convnext_imagenet", "convnext_panecho", "convnext_dinov3")
 CLASS_NAMES = {1: "lv", 2: "myo", 3: "la"}
 VIEWS = ("4CH", "2CH")
 
@@ -69,6 +71,11 @@ def build_model(name, pretrained=True):
     if name == "pvt_rta_transformer":
         from pvt_rta_transformer import PVTRTAUNet
         return PVTRTAUNet(num_classes=4, pretrained=pretrained)
+    if name.startswith("convnext_"):
+        # Same ConvNeXt-Tiny encoder and decoder; only the starting weights differ.
+        from convnext_unet import ConvNeXtUNet
+        weights = name.split("_", 1)[1] if pretrained else "none"
+        return ConvNeXtUNet(num_classes=4, weights=weights)
     raise ValueError(f"unknown model '{name}'; choose from {MODEL_NAMES}")
 
 
