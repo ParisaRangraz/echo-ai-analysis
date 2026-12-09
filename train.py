@@ -15,6 +15,7 @@ Examples
     python train.py --model unet
     python train.py --model pvt_rta --seed 2 --train-fraction 0.25
     python train.py --model convnext_panecho --epochs 30
+    python train.py --model unet --train-fraction 0.1 --epochs 30 --steps-per-epoch 100
     python train.py --model unet --eval-only --weights models/unet_ed_both_views.pt
 
 Each run writes to runs/<name>/:
@@ -104,6 +105,21 @@ def set_seed(seed):
     torch.cuda.manual_seed_all(seed)
 
 
+def cycle(loader):
+    """
+    Yield batches from a loader without end, starting a new pass (and so a new
+    shuffle) each time the loader runs out. Used when an epoch is defined as a
+    fixed number of optimiser steps instead of one pass over the data.
+    """
+    while True:
+        yielded = False
+        for batch in loader:
+            yielded = True
+            yield batch
+        if not yielded:
+            raise ValueError("the training loader produced no batches")
+
+
 def pick_device(requested):
     if requested == "auto":
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -170,6 +186,10 @@ def parse_args(argv=None):
                    help="fixes which patients a fraction selects; subsets are nested per seed")
     p.add_argument("--seed", type=int, default=0, help="weight initialisation and batch order")
     p.add_argument("--epochs", type=int, default=15)
+    p.add_argument("--steps-per-epoch", type=int, default=None,
+                   help="optimiser steps counted as one epoch; default is one pass over the "
+                        "training samples. Set it to keep the amount of training equal "
+                        "across training fractions")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--encoder-lr", type=float, default=1e-4,
@@ -234,12 +254,14 @@ def main(argv=None):
         "n_parameters": sum(p.numel() for p in model.parameters()),
         "n_train_patients": len(patients),
         "n_train_samples": len(indices),
+        "steps_per_epoch_used": args.steps_per_epoch or len(train_loader),
         "train_patients": patients,
     })
     with open(os.path.join(run_dir, "config.json"), "w") as fh:
         json.dump(config, fh, indent=2)
 
     print(f"Run {name}: {len(patients)} patients, {len(indices)} samples, "
+          f"{config['steps_per_epoch_used']} steps per epoch, "
           f"{config['n_parameters'] / 1e6:.1f} M parameters, device {device}")
 
     score_keys = [f"{v}_{n}" for v in VIEWS for n in CLASS_NAMES.values()]
@@ -247,13 +269,21 @@ def main(argv=None):
     with open(metrics_path, "w", newline="") as fh:
         csv.writer(fh).writerow(["epoch", "train_loss", *score_keys, "mean", "seconds"])
 
+    # One epoch is one pass over the training samples unless --steps-per-epoch
+    # fixes it. With a fixed number, a run on 10 % of the patients takes as many
+    # optimiser steps as a run on all of them, so the two differ only in how
+    # many patients they saw, not in how long they trained.
+    steps_per_epoch = args.steps_per_epoch or len(train_loader)
+    batches = cycle(train_loader)
+
     best = {"mean": -1.0, "epoch": 0, "scores": None}
     last_scores = None
     for epoch in range(1, args.epochs + 1):
         started = time.time()
         model.train()
         total_loss = 0.0
-        for images, masks in train_loader:
+        for _ in range(steps_per_epoch):
+            images, masks = next(batches)
             images = images.to(device)
             masks = masks.squeeze(1).long().to(device)
 
@@ -263,7 +293,7 @@ def main(argv=None):
             optimizer.step()
             total_loss += loss.item()
 
-        train_loss = total_loss / len(train_loader)
+        train_loss = total_loss / steps_per_epoch
         last_scores = evaluate(model, val_dir, device, args.batch_size)
         seconds = time.time() - started
 
