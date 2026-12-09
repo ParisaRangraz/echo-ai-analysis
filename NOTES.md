@@ -926,3 +926,57 @@ label-fraction experiments the number of optimiser steps, not epochs, may need
 to be held fixed; to be decided at that stage.
 
 Raw outputs: `e40_results.zip`.
+
+### Stage 3: one encoder architecture, three sets of pretrained weights
+
+Code: `models/convnext_unet.py` (commit `c0df1d2`). ConvNeXt-Tiny encoder with
+the reverse-attention decoder of PVTv2-RTA; only the encoder's starting weights
+change: ImageNet-1k supervised (torchvision), PanEcho (supervised multi-task on
+about one million echo videos; weights CC BY-NC-SA 4.0) and DINOv3
+(self-supervised on natural images, distilled ConvNeXt-Tiny, loaded through
+timm; DINOv3 License). No fine-tuned weights are published. The ConvNeXt
+models normalise the input with the ImageNet mean and SD (the values torchvision
+and timm report for these weights were read on Kaggle and match the code); the
+PVTv2 models do not normalise, which is an open difference between the two
+families.
+
+Run on Kaggle as a background version (`echo-stage3`, version 1): 5 models x
+seeds 0, 1, 2, 30 epochs, 100 % of the training patients, validation only.
+Reported number per run = mean of epochs 26-30; then mean +/- SD over seeds.
+
+| Model | Parameters | Mean Dice | LV 4CH | Myo 4CH | LA 4CH | LV 2CH | Myo 2CH | LA 2CH |
+|---|---|---|---|---|---|---|---|---|
+| U-Net (from scratch) | 2.0 M | 0.8953 +/- 0.0020 | 0.9455 | 0.8597 | 0.8812 | 0.9418 | 0.8608 | 0.8826 |
+| PVTv2-RTA (ImageNet) | 5.0 M | 0.9090 +/- 0.0017 | 0.9503 | 0.8728 | 0.8979 | 0.9469 | 0.8782 | 0.9077 |
+| ConvNeXt-T, ImageNet | 38.3 M | 0.9105 +/- 0.0008 | 0.9533 | 0.8814 | 0.8920 | 0.9492 | 0.8831 | 0.9041 |
+| ConvNeXt-T, PanEcho | 38.3 M | 0.9127 +/- 0.0006 | 0.9538 | 0.8811 | 0.9014 | 0.9494 | 0.8835 | 0.9070 |
+| ConvNeXt-T, DINOv3 | 38.3 M | 0.9067 +/- 0.0001 | 0.9493 | 0.8753 | 0.8903 | 0.9463 | 0.8762 | 0.9028 |
+
+Differences in mean Dice, seed by seed (seeds 0, 1, 2):
+- PanEcho - ImageNet: +0.0012, +0.0035, +0.0020 (mean +0.0022)
+- DINOv3 - ImageNet: -0.0048, -0.0031, -0.0035 (mean -0.0038)
+- ConvNeXt ImageNet - PVTv2-RTA: +0.0019, +0.0029, -0.0001 (mean +0.0016)
+- PVTv2-RTA - U-Net: +0.0124, +0.0115, +0.0172 (mean +0.0137)
+
+What this shows, and what it does not:
+- With all 400 training patients, the three pretrained ConvNeXt encoders are
+  within 0.006 mean Dice of each other. Echo pretraining (PanEcho) is ahead of
+  ImageNet in all three seeds, by about 0.002; the gain is almost entirely in
+  the left atrium of the 4CH view (0.892 -> 0.901). LV and myocardium are equal.
+- DINOv3 is below ImageNet in all three seeds. Its learning rate was not tuned
+  and it is loaded through a different library (timm) than the other two
+  (torchvision), so this is a result for this setup, not a general statement
+  about DINOv3.
+- ConvNeXt-Tiny with ImageNet weights is not distinguishable from PVTv2-RTA,
+  which has an encoder one eighth the size.
+- The SD here is over training seeds only. It does not include the uncertainty
+  from having 50 validation patients, so differences of 0.002 should not be
+  called significant without a paired per-patient analysis.
+- U-Net seed 2 had one bad epoch inside the reporting window (epoch 28: 0.8531,
+  neighbours about 0.90), which lowers its number from about 0.903 to 0.8931.
+  It is kept, because the reporting rule was fixed before the run.
+- Time per epoch on one T4: ConvNeXt 42 s, U-Net 14.5 s, PVTv2-RTA 10.6 s.
+
+Numbers: `results/stage3_summary.csv`, `results/stage3_per_run.csv`.
+Raw outputs: `stage3_results.zip`; last-epoch weights are in the output of the
+Kaggle notebook version (private).
