@@ -980,3 +980,65 @@ What this shows, and what it does not:
 Numbers: `results/stage3_summary.csv`, `results/stage3_per_run.csv`.
 Raw outputs: `stage3_results.zip`; last-epoch weights are in the output of the
 Kaggle notebook version (private).
+
+### Stage 4: fewer labelled patients (10 % so far)
+
+Design. Training fractions 10 / 25 / 50 / 100 % of the 400 training patients
+(40 / 100 / 200 / 400), nested patient-level subsets from `data/subsets.py`
+with `--subset-seed 0`, the same five models and seeds 0, 1, 2, the same 50
+validation patients. Every run trains for the same 3000 optimiser steps
+(`--epochs 30 --steps-per-epoch 100`, commit `3ba35d1`), so a run on 40
+patients differs from a run on 400 only in how many patients it saw, not in
+how long it trained. At 100 % this is identical to stage 3 (800 samples / batch
+8 = 100 steps), so those runs are reused. Reporting rule unchanged: mean of the
+last five evaluations, then mean +/- SD over seeds.
+
+Result for 10 % (Kaggle `echo-stage4-f10`, version 1), next to 100 %:
+
+| Model | 100 % (400 patients) | 10 % (40 patients) | Drop |
+|---|---|---|---|
+| U-Net (from scratch) | 0.8953 +/- 0.0020 | 0.8600 +/- 0.0016 | 0.035 |
+| PVTv2-RTA (ImageNet) | 0.9090 +/- 0.0017 | 0.8756 +/- 0.0025 | 0.033 |
+| ConvNeXt-T, ImageNet | 0.9105 +/- 0.0008 | 0.8738 +/- 0.0028 | 0.037 |
+| ConvNeXt-T, PanEcho | 0.9127 +/- 0.0006 | 0.8905 +/- 0.0016 | 0.022 |
+| ConvNeXt-T, DINOv3 | 0.9067 +/- 0.0001 | 0.8583 +/- 0.0063 | 0.048 |
+
+Differences at 10 %, seed by seed (seeds 0, 1, 2):
+- PanEcho - ImageNet: +0.0160, +0.0151, +0.0187 (mean +0.0166; at 100 % it was +0.0022)
+- DINOv3 - ImageNet: -0.0074, -0.0210, -0.0181 (mean -0.0155)
+- ConvNeXt ImageNet - PVTv2-RTA: -0.0013, +0.0029, -0.0068 (mean -0.0018)
+- PVTv2-RTA - U-Net: +0.0161, +0.0129, +0.0179 (mean +0.0156)
+
+Per structure at 10 % (4CH LV / myo / LA, then 2CH LV / myo / LA):
+- U-Net 0.930 / 0.828 / 0.830, 0.920 / 0.823 / 0.829
+- PVTv2-RTA 0.935 / 0.838 / 0.851, 0.930 / 0.838 / 0.861
+- ConvNeXt ImageNet 0.933 / 0.843 / 0.848, 0.929 / 0.845 / 0.846
+- ConvNeXt PanEcho 0.942 / 0.854 / 0.872, 0.938 / 0.860 / 0.877
+- ConvNeXt DINOv3 0.925 / 0.822 / 0.830, 0.920 / 0.820 / 0.834
+
+What this shows:
+- The advantage of echo pretraining grows when labels are scarce: 0.002 with
+  400 patients, 0.017 with 40, in every seed and in all six structure/view
+  scores. PanEcho loses 0.022 going from 400 to 40 patients; the other four
+  models lose 0.033 to 0.048.
+- PanEcho with 40 labelled patients (0.8905) is within 0.005 of the U-Net
+  trained from scratch on 400 (0.8953).
+- ImageNet ConvNeXt-Tiny and PVTv2-RTA remain indistinguishable.
+- DINOv3 in this setup is the weakest pretrained encoder and at 10 % is not
+  distinguishable from the U-Net (untuned learning rate, different library;
+  same caveat as stage 3).
+
+Limits that must stay attached to these numbers:
+- One subset of 40 patients (`--subset-seed 0`). The SD covers training
+  randomness only, not which 40 patients were drawn and not the 50 validation
+  patients. Repeating with other subset seeds is the missing check.
+- Mild overfitting at 10 %: every model peaks early (best epoch 3 to 16) and
+  the pretrained ones then lose 0.002 to 0.004 by the end, with training loss
+  near 0.015. The fixed rule (last five evaluations) is kept, so the reported
+  numbers are slightly below each model's peak; the ranking is the same in the
+  block of epochs 6-10 (PanEcho 0.894, PVTv2-RTA 0.879, ImageNet 0.879,
+  DINOv3 0.864, U-Net 0.857).
+- Validation only. Nothing here has touched a test set.
+
+Numbers: `results/stage4_summary.csv`, `results/stage4_per_run.csv`.
+Raw outputs: `stage4_f10_results.zip`.
