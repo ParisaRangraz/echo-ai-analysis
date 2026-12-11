@@ -1042,3 +1042,67 @@ Limits that must stay attached to these numbers:
 
 Numbers: `results/stage4_summary.csv`, `results/stage4_per_run.csv`.
 Raw outputs: `stage4_f10_results.zip`.
+
+### Stage 4, complete: 10 / 25 / 50 / 100 % of the training patients
+
+25 % and 50 % were run the same way as 10 % (Kaggle `echo-stage4-f25` and
+`echo-stage4-f50`, version 1 each; code `8c92feb`, training code unchanged
+since `3ba35d1`; PyTorch 2.11.0+cu130 in every stage-3 and stage-4 run). All
+60 runs completed 30 evaluations. The subsets are nested: the 40 patients are
+inside the 100, inside the 200, inside the 400.
+
+Mean Dice (3 structures, both views), mean +/- SD over seeds 0, 1, 2:
+
+| Model | 10 % (40) | 25 % (100) | 50 % (200) | 100 % (400) |
+|---|---|---|---|---|
+| U-Net (from scratch) | 0.8600 +/- 0.0016 | 0.8841 +/- 0.0018 | 0.8947 +/- 0.0010 | 0.8953 +/- 0.0020 |
+| PVTv2-RTA (ImageNet) | 0.8756 +/- 0.0025 | 0.8957 +/- 0.0011 | 0.9035 +/- 0.0010 | 0.9090 +/- 0.0017 |
+| ConvNeXt-T, ImageNet | 0.8738 +/- 0.0028 | 0.8961 +/- 0.0021 | 0.9059 +/- 0.0009 | 0.9105 +/- 0.0008 |
+| ConvNeXt-T, PanEcho | 0.8905 +/- 0.0016 | 0.9065 +/- 0.0002 | 0.9109 +/- 0.0003 | 0.9127 +/- 0.0006 |
+| ConvNeXt-T, DINOv3 | 0.8583 +/- 0.0063 | 0.8863 +/- 0.0024 | 0.9032 +/- 0.0042 | 0.9067 +/- 0.0001 |
+
+PanEcho - ImageNet (same architecture), seeds 0, 1, 2 and mean:
+
+| Labels | Seed 0 | Seed 1 | Seed 2 | Mean |
+|---|---|---|---|---|
+| 10 % | +0.0160 | +0.0151 | +0.0187 | +0.0166 |
+| 25 % | +0.0122 | +0.0083 | +0.0107 | +0.0104 |
+| 50 % | +0.0044 | +0.0058 | +0.0049 | +0.0050 |
+| 100 % | +0.0012 | +0.0035 | +0.0020 | +0.0022 |
+
+The same difference by structure (4CH LV / myo / LA, 2CH LV / myo / LA):
+- 10 %: +0.009 / +0.012 / +0.024, +0.009 / +0.016 / +0.031
+- 25 %: +0.006 / +0.007 / +0.020, +0.007 / +0.006 / +0.017
+- 50 %: +0.003 / +0.004 / +0.012, +0.003 / +0.001 / +0.007
+- 100 %: +0.001 / -0.000 / +0.009, +0.000 / +0.000 / +0.003
+
+Other differences in mean Dice (mean over seeds) at 10 / 25 / 50 / 100 %:
+- DINOv3 - ImageNet: -0.0155 / -0.0099 / -0.0027 / -0.0038
+  (at 50 % by seed: -0.0084, +0.0010, -0.0006; not consistent there)
+- ConvNeXt ImageNet - PVTv2-RTA: -0.0018 / +0.0005 / +0.0024 / +0.0016
+- PVTv2-RTA - U-Net: +0.0156 / +0.0115 / +0.0088 / +0.0137
+- PanEcho - U-Net: +0.0305 / +0.0224 / +0.0162 / +0.0175
+
+What this shows:
+- The advantage of echo pretraining over ImageNet pretraining shrinks
+  monotonically as labels are added: 0.017, 0.010, 0.005, 0.002. It has the
+  same sign in all 12 seed-level comparisons. It is largest in the left atrium
+  at every label level and nearly absent for LV and myocardium at 100 %.
+- Label efficiency: PanEcho with 100 patients (0.9065) is above U-Net with 400
+  (0.8953) and within 0.003 of PVTv2-RTA with 400 (0.9090). PanEcho with 200
+  patients (0.9109) matches ImageNet ConvNeXt with 400 (0.9105).
+- U-Net from scratch gains almost nothing from 200 to 400 patients
+  (0.8947 -> 0.8953); the pretrained models still gain 0.002 to 0.006.
+- ImageNet ConvNeXt-Tiny and PVTv2-RTA are within 0.003 at every level.
+- DINOv3 in this setup is below ImageNet at low label counts and roughly equal
+  from 50 % up. Same caveat as before: untuned learning rate, different
+  library.
+
+Limits (unchanged): one nested family of patient subsets (`--subset-seed 0`);
+SD is over training seeds only; validation only; mild overfitting at 10 %.
+A repeat of 10 % with subset seeds 1, 2, 3 (Kaggle `echo-stage4-f10-subsets`)
+was started on 2026-12-11 to measure the effect of which patients are drawn.
+
+Numbers for all four levels: `results/stage4_summary.csv`,
+`results/stage4_per_run.csv` (60 runs).
+Raw outputs: `stage4_f25_results.zip`, `stage4_f50_results.zip`.
