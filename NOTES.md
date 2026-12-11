@@ -1106,3 +1106,68 @@ was started on 2026-12-11 to measure the effect of which patients are drawn.
 Numbers for all four levels: `results/stage4_summary.csv`,
 `results/stage4_per_run.csv` (60 runs).
 Raw outputs: `stage4_f25_results.zip`, `stage4_f50_results.zip`.
+
+### Known confound in the DINOv3 arm (found 2026-12-11)
+
+The ImageNet and PanEcho encoders are torchvision ConvNeXt-Tiny, which trains
+with stochastic depth (drop probability rising linearly to 0.1 over the 18
+blocks; checked with torchvision 0.29.2). The DINOv3 encoder is built through
+timm, whose default is no stochastic depth (checked with timm 1.0.31: no
+DropPath modules). So in every stage-3 and stage-4 run the DINOv3 arm had less
+regularisation than the other two, on top of its untuned learning rate. This
+may contribute to its deficit at low label counts; the size of the effect is
+not known. The PanEcho-versus-ImageNet comparison is not affected (same
+library, same settings).
+
+To do before any statement about DINOv3: rebuild that encoder with
+`drop_path_rate=0.1` and repeat at least 10 % and 100 % with seeds 0, 1, 2.
+Until then the DINOv3 numbers are reported as "this setup only".
+
+Other things the fine-tuning recipe does not include, by choice, so that only
+the pretraining source varies: frozen-encoder evaluation, adapters / LoRA,
+data augmentation, learning-rate schedule, weight decay, the temporal part of
+PanEcho, and end-systolic frames.
+
+### Stage 4-b: is the 10 % result specific to one draw of 40 patients?
+
+The 10 % experiment was repeated with three other patient subsets
+(`--subset-seed 1, 2, 3`, training seed 0; Kaggle `echo-stage4-f10-subsets`,
+version 1, code `8c92feb`, 15 runs, all complete). The four subsets are almost
+disjoint: any two share 2 to 4 of their 40 patients. Subset 0 below is the
+seed-0 run of the original 10 % experiment.
+
+Mean Dice (3 structures, both views), mean of the last five evaluations:
+
+| Subset | U-Net | PVTv2-RTA | ConvNeXt ImageNet | ConvNeXt PanEcho | ConvNeXt DINOv3 |
+|---|---|---|---|---|---|
+| 0 | 0.8581 | 0.8742 | 0.8729 | 0.8889 | 0.8655 |
+| 1 | 0.8513 | 0.8700 | 0.8741 | 0.8911 | 0.8633 |
+| 2 | 0.8631 | 0.8773 | 0.8793 | 0.8922 | 0.8587 |
+| 3 | 0.8490 | 0.8694 | 0.8747 | 0.8940 | 0.8628 |
+| Mean | 0.8554 | 0.8727 | 0.8752 | 0.8916 | 0.8626 |
+| SD over subsets | 0.0064 | 0.0037 | 0.0028 | 0.0022 | 0.0029 |
+
+Differences per subset (0, 1, 2, 3), mean, SD:
+- PanEcho - ImageNet: +0.0160, +0.0170, +0.0129, +0.0193; mean +0.0163, SD 0.0027
+- PanEcho - PVTv2-RTA: +0.0147, +0.0211, +0.0149, +0.0247; mean +0.0188
+- PanEcho - U-Net: +0.0308, +0.0398, +0.0291, +0.0450; mean +0.0362
+- DINOv3 - ImageNet: -0.0074, -0.0107, -0.0206, -0.0119; mean -0.0127
+- ConvNeXt ImageNet - PVTv2-RTA: -0.0013, +0.0040, +0.0019, +0.0053; mean +0.0025
+- PVTv2-RTA - U-Net: +0.0161, +0.0187, +0.0142, +0.0204; mean +0.0173
+
+What this shows:
+- The PanEcho advantage at 40 patients is not an accident of one draw: it is
+  +0.013 to +0.019 in four nearly disjoint subsets, PanEcho is ranked first in
+  all four, and the difference is positive in all six structure/view scores in
+  every subset.
+- Which 40 patients are drawn moves a model's score more than the training
+  seed does for the U-Net (SD 0.0064 over subsets vs 0.0016 over seeds) and
+  about as much for the others. PanEcho varies least (0.0022).
+- ImageNet ConvNeXt-Tiny vs PVTv2-RTA stays within 0.005 either way.
+
+Still not covered: the 50 validation patients are the same in every run, and
+only one training seed was used for subsets 1 to 3. DINOv3 numbers carry the
+stochastic-depth confound noted above.
+
+Numbers: `results/stage4_f10_subsets_per_run.csv`.
+Raw outputs: `stage4_f10_subsets_results.zip`.
