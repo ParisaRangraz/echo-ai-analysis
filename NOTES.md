@@ -1171,3 +1171,76 @@ stochastic-depth confound noted above.
 
 Numbers: `results/stage4_f10_subsets_per_run.csv`.
 Raw outputs: `stage4_f10_subsets_results.zip`.
+
+## Stage 5b: robustness to image perturbations (2026-12-15)
+
+No training. The saved last-epoch weights of 30 runs (5 models x 100 % and
+10 % labels x seeds 0, 1, 2; from `echo-stage3` and `echo-stage4-f10`) were
+evaluated on the 100 validation images under 45 perturbations from
+`evaluation/perturbations.py` (13 perturbations: intensity, artifact,
+geometry) plus the unchanged images. Script: `evaluate_robustness.py`,
+commit `82f2dcf`, Kaggle notebook `echo-stage5b`. Summary in
+`results/stage5b_summary.csv`. "Drop" = Dice on unchanged images minus Dice
+on changed images, computed per seed (paired) and then averaged.
+
+Encoder audit (printed by `--audit-encoders` on Kaggle): ImageNet and
+PanEcho encoders both have stochastic depth in 18 layers, 0 to 0.1; the
+DINOv3 (timm) encoder has none. This confirms the DINOv3 confound noted
+above and shows that the PanEcho vs ImageNet comparison is not affected by it.
+
+Unchanged images, mean Dice (last-epoch weights, so close to but not equal
+to the stage 3 / 4 numbers, which are means of epochs 26-30):
+
+| Model | 100 % | 10 % |
+|---|---|---|
+| U-Net | 0.8995 | 0.8599 |
+| PVTv2-RTA | 0.9094 | 0.8758 |
+| ConvNeXt-ImageNet | 0.9122 | 0.8731 |
+| ConvNeXt-PanEcho | 0.9137 | 0.8907 |
+| ConvNeXt-DINOv3 | 0.9083 | 0.8581 |
+
+Mean drop over all 45 conditions: 100 % U-Net 0.041, PVT 0.029,
+ImageNet 0.024, PanEcho 0.024, DINOv3 0.026; 10 % U-Net 0.057, PVT 0.033,
+ImageNet 0.027, PanEcho 0.025, DINOv3 0.035. On average PanEcho and
+ImageNet are equally robust; the differences are in specific conditions.
+
+Observations:
+- U-Net (trained from scratch) is far more sensitive to brightness than the
+  pretrained models: gain -12 dB drop 0.148 / 0.182 (100 % / 10 %) against
+  0.007 to 0.020 for the others; TGC +18 dB 0.135 / 0.162 against 0.006 to
+  0.021; dynamic range 30 dB 0.071 / 0.081 against 0.005 to 0.016.
+- Geometric changes hurt every model: imaging depth 0.55, in-plane rotation
+  +/-15 degrees and sector width 0.70 give drops of 0.04 to 0.30.
+- DINOv3 at 10 % is the most sensitive ConvNeXt to rotation (drop 0.118 at
+  -15 degrees, PanEcho 0.051). May be linked to its missing stochastic depth;
+  stage 5e will tell.
+
+PanEcho minus ImageNet difference in drop, paired over the 50 validation
+patients (bootstrap, 2000 resamples, 95 % CI; negative = PanEcho drops less).
+For this test the per-image Dice is the mean of the three structures, which
+differs slightly from the headline "mean" (mean over structures and views of
+per-view means):
+
+| Condition | 100 % | 10 % |
+|---|---|---|
+| shadow 30 dB | -0.030 [-0.038, -0.022] | -0.030 [-0.039, -0.022] |
+| reduced SNR 44 dB | -0.010 [-0.022, +0.002] | -0.045 [-0.069, -0.023] |
+| reduced SNR 52 dB | +0.001 [-0.005, +0.007] | -0.019 [-0.035, -0.005] |
+| gain -12 dB | +0.002 [-0.001, +0.004] | -0.012 [-0.016, -0.007] |
+| TGC +18 dB | -0.000 [-0.003, +0.002] | -0.013 [-0.018, -0.008] |
+| pixel resolution 112 | +0.014 [+0.008, +0.021] | +0.017 [+0.008, +0.027] |
+| speckle smoothing 1.0 | +0.022 [+0.014, +0.030] | +0.005 [-0.004, +0.015] |
+| imaging depth 0.55 | +0.011 [+0.001, +0.020] | +0.001 [-0.011, +0.013] |
+
+Limits of this result:
+- These eight conditions were chosen AFTER looking at the full table of
+  45 conditions x 2 label fractions (90 comparisons). Some of these intervals
+  will exclude zero by chance. The result treated as robust is only what has
+  the same sign and excludes zero at both label fractions: PanEcho drops less
+  under acoustic shadow, and more under lower pixel resolution. The others are
+  hypotheses for stage 5c, not findings.
+- Same 50 validation patients as every earlier design choice.
+- dB values are nominal, under an assumed 60 dB display range (uncalibrated).
+- Possible explanations (pretraining makes models less dependent on absolute
+  brightness; PanEcho relies on fine speckle texture that is lost when the
+  image is smoothed or downsampled) are not tested here.
