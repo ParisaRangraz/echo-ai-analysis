@@ -47,3 +47,37 @@ def test_model_exposes_encoder_for_the_two_learning_rates():
 def test_unknown_weights_are_rejected():
     with pytest.raises(ValueError):
         ConvNeXtUNet(weights="something-else")
+
+
+def drop_path_rates(module):
+    """Stochastic-depth probabilities of the timm DropPath layers inside a module."""
+    return [float(m.drop_prob) for m in module.modules() if type(m).__name__ == "DropPath"]
+
+
+def test_drop_path_rate_reaches_the_dinov3_encoder(monkeypatch):
+    # Stage 5e: the DINOv3 (timm) encoder must be able to train with the same
+    # stochastic depth as the torchvision encoders. The real builder downloads
+    # the pretrained weights; here the download is switched off so the test
+    # needs no network, and everything else goes through the real code.
+    timm = pytest.importorskip("timm")
+    real_create = timm.create_model
+
+    def create_without_download(name, pretrained=True, **kwargs):
+        return real_create(name, pretrained=False, **kwargs)
+
+    monkeypatch.setattr(timm, "create_model", create_without_download)
+
+    with_rate = drop_path_rates(build_encoder("dinov3", drop_path_rate=0.1))
+    assert with_rate and max(with_rate) == pytest.approx(0.1)
+
+    default = drop_path_rates(build_encoder("dinov3"))
+    assert not [rate for rate in default if rate > 0]      # earlier runs: none
+
+
+def test_drop_path_rate_is_refused_for_other_models():
+    # The option only acts on the DINOv3 encoder; with any other model it would
+    # be recorded in config.json without having been applied.
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+    import train
+    with pytest.raises(SystemExit):
+        train.main(["--model", "unet", "--drop-path-rate", "0.1"])

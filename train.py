@@ -58,7 +58,7 @@ CLASS_NAMES = {1: "lv", 2: "myo", 3: "la"}
 VIEWS = ("4CH", "2CH")
 
 
-def build_model(name, pretrained=True):
+def build_model(name, pretrained=True, drop_path_rate=0.0):
     """Construct a model by name. Imports are local so unused ones cost nothing."""
     if name == "unet":
         from unet import UNet
@@ -76,7 +76,7 @@ def build_model(name, pretrained=True):
         # Same ConvNeXt-Tiny encoder and decoder; only the starting weights differ.
         from convnext_unet import ConvNeXtUNet
         weights = name.split("_", 1)[1] if pretrained else "none"
-        return ConvNeXtUNet(num_classes=4, weights=weights)
+        return ConvNeXtUNet(num_classes=4, weights=weights, drop_path_rate=drop_path_rate)
     raise ValueError(f"unknown model '{name}'; choose from {MODEL_NAMES}")
 
 
@@ -194,6 +194,10 @@ def parse_args(argv=None):
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--encoder-lr", type=float, default=1e-4,
                    help="learning rate of a pretrained encoder")
+    p.add_argument("--drop-path-rate", type=float, default=0.0,
+                   help="stochastic depth for the DINOv3 (timm) encoder; 0.1 matches what the "
+                        "torchvision ImageNet and PanEcho encoders already use. Default 0 keeps "
+                        "the earlier DINOv3 runs reproducible")
     p.add_argument("--no-pretrained", action="store_true",
                    help="start the PVTv2 encoder from random weights")
     p.add_argument("--data-root", default=os.path.join(ROOT, "data", "processed"),
@@ -223,6 +227,11 @@ def main(argv=None):
         print(f"{args.weights}\n{format_scores(scores)}")
         return scores
 
+    # The ImageNet and PanEcho encoders have their stochastic depth built in,
+    # so the option would be silently ignored for them. Refuse instead.
+    if args.drop_path_rate and args.model != "convnext_dinov3":
+        raise SystemExit("--drop-path-rate only applies to --model convnext_dinov3")
+
     set_seed(args.seed)
 
     full_train = CamusDataset(train_dir)
@@ -237,7 +246,8 @@ def main(argv=None):
         num_workers=args.num_workers, pin_memory=(device.type == "cuda"),
     )
 
-    model = build_model(args.model, pretrained=not args.no_pretrained).to(device)
+    model = build_model(args.model, pretrained=not args.no_pretrained,
+                        drop_path_rate=args.drop_path_rate).to(device)
     criterion = CombinedLoss(num_classes=4)
     optimizer = build_optimizer(model, args.lr, args.encoder_lr)
 

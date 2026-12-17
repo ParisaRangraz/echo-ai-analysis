@@ -62,7 +62,7 @@ class TorchvisionStages(nn.Module):
         return outputs
 
 
-def build_encoder(weights):
+def build_encoder(weights, drop_path_rate=0.0):
     """Create the ConvNeXt-Tiny encoder with the requested starting weights."""
     if weights not in WEIGHT_CHOICES:
         raise ValueError(f"unknown weights '{weights}'; choose from {WEIGHT_CHOICES}")
@@ -89,19 +89,25 @@ def build_encoder(weights):
         return TorchvisionStages(image_encoder.model.features)
 
     # weights == "dinov3"
+    # drop_path_rate gives the timm encoder the same stochastic depth that
+    # torchvision's ConvNeXt-Tiny uses (0.1, rising linearly over the 18
+    # blocks). The timm default is 0, so earlier DINOv3 runs trained without
+    # it while the ImageNet and PanEcho arms had it (NOTES.md, stage 5b audit).
     import timm
     return timm.create_model(
         "convnext_tiny.dinov3_lvd1689m", pretrained=True, features_only=True,
+        drop_path_rate=drop_path_rate,
     )
 
 
 class ConvNeXtUNet(nn.Module):
     """ConvNeXt-Tiny encoder + reverse-attention decoder (see pvt_rta.py)."""
 
-    def __init__(self, num_classes=4, weights="imagenet"):
+    def __init__(self, num_classes=4, weights="imagenet", drop_path_rate=0.0):
         super().__init__()
         self.weights = weights
-        self.encoder = build_encoder(weights)
+        # drop_path_rate only reaches the DINOv3 (timm) encoder; see build_encoder.
+        self.encoder = build_encoder(weights, drop_path_rate)
 
         # Stored with the model so they move to the GPU with it; not trained.
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
