@@ -1343,3 +1343,72 @@ features. Three seeds; same 50 validation patients. PanEcho is supervised
 multi-task pretraining on echo labels that include chamber size and function,
 so "better features" here is not a statement about self-supervised echo
 models.
+
+## Stage 5a (reduced): per-patient comparison on unchanged images (2026-12-18)
+
+No new runs. Uses the per-image Dice on the unchanged validation images that
+the stage 5b evaluation already produced (30 runs, last-epoch weights). For
+each of the 50 validation patients the Dice is averaged over the three
+structures, both views and the three seeds; differences between models are
+then paired by patient and their 95 % interval comes from a bootstrap over
+patients (10,000 resamples; interval ends are stable to about 0.0002).
+Per-patient values in `results/stage5a_per_patient.csv`.
+
+PanEcho minus ImageNet (same architecture):
+
+| Labels | Mean difference | 95 % CI | PanEcho better in |
+|---|---|---|---|
+| 10 % (40 patients) | +0.0176 | [+0.013, +0.023] | 43 of 50 patients |
+| 100 % (400 patients) | +0.0016 | [-0.001, +0.004] | 30 of 50 patients |
+
+- With 10 % of the labels the PanEcho advantage is clear across patients,
+  and present in every structure (LV +0.010, myocardium +0.016, left atrium
+  +0.028; all intervals exclude zero).
+- With all labels the difference between PanEcho and ImageNet cannot be
+  distinguished from zero across patients. The earlier statement "+0.0022,
+  same sign in all three seeds" (stage 3) shows that the difference is stable
+  over training seeds, not that it holds over patients. Only the left atrium
+  keeps a small difference (+0.006, CI [+0.002, +0.010]).
+- DINOv3 minus ImageNet: -0.015 [-0.021, -0.010] at 10 %; -0.004
+  [-0.008, -0.000] at 100 %.
+
+Where the 10 % advantage sits (exploratory; the grouping was chosen after
+seeing the data). Patients are ranked by the U-Net's Dice, a model that is
+not part of the comparison:
+
+| Group | U-Net Dice | PanEcho - ImageNet |
+|---|---|---|
+| hardest 10 patients | 0.797 | +0.026 |
+| middle 30 | 0.865 | +0.019 |
+| easiest 10 | 0.908 | +0.004 |
+
+Spearman correlation between U-Net Dice and the PanEcho gain: -0.37
+(p = 0.009). Lowest patient-level Dice: PanEcho 0.804, ImageNet 0.761, U-Net
+0.739. SD across patients: PanEcho 0.025, ImageNet 0.035, U-Net 0.042. So at
+10 % echo pretraining mainly lifts the hard cases. At 100 % there is no such
+pattern (Spearman +0.10, p = 0.50).
+
+Limits: last-epoch weights, not the mean of epochs 26-30; per-image Dice is
+the mean of the three structures; the same 50 validation patients as every
+other stage, so the interval describes these patients, not another hospital.
+
+## Scope decision (2026-12-18): what was not done, and why
+
+After stages 5a, 5b, 5d and 5e, further experiments on CAMUS alone add
+little: every result so far rests on the same 50 validation patients from one
+hospital and one scanner model. The remaining effort goes to one external
+validation (stage 6, EchoNet-Dynamic) and to the write-up (stage 7).
+
+Not done:
+- Training with the stage 5b perturbations as augmentation (planned as 5c).
+  Left as possible future work; about 4.5 GPU hours and new training code.
+- Paired test on simulated rib reverberation (planned as 5f, syntheticCAMUS,
+  Evain et al. 2022). Dropped: about 12 GB of data, no stated licence, the
+  virtual patients are derived from CAMUS patients whose ids are unknown (so
+  some may be in the training set), and the result would be a side note.
+- Image-quality proxies per image (contrast, speckle size, depth gain) in
+  stage 5a. Dropped in favour of the per-patient comparison above.
+- Synthetic wall dropout and synthetic reverberation (written, tested, then
+  taken out of the perturbation list; see stage 5b).
+- Tuning the DINOv3 learning rate. Stage 5d suggests fine-tuning, not the
+  features, is where DINOv3 falls behind; this was not followed up.
