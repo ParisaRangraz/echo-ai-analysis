@@ -89,13 +89,44 @@ def build_optimizer(model, lr, encoder_lr):
     encoder = getattr(model, "encoder", None)
     if encoder is None:
         return optim.Adam(model.parameters(), lr=lr)
-    encoder_params = list(encoder.parameters())
-    encoder_ids = {id(p) for p in encoder_params}
+    encoder_ids = {id(p) for p in encoder.parameters()}
     decoder_params = [p for p in model.parameters() if id(p) not in encoder_ids]
+    # A frozen encoder has no trainable parameters; then only the decoder is optimised.
+    encoder_params = [p for p in encoder.parameters() if p.requires_grad]
+    if not encoder_params:
+        return optim.Adam(decoder_params, lr=lr)
     return optim.Adam([
         {"params": encoder_params, "lr": encoder_lr},
         {"params": decoder_params, "lr": lr},
     ])
+
+
+def freeze_encoder(model):
+    """
+    Stop the encoder from learning: its weights keep the values they were
+    pretrained with, and only the decoder is trained. Used to compare what the
+    pretrained features are worth as they are (stage 5d).
+    """
+    encoder = getattr(model, "encoder", None)
+    if encoder is None:
+        raise SystemExit("--freeze-encoder needs a model with a pretrained encoder")
+    for parameter in encoder.parameters():
+        parameter.requires_grad = False
+    encoder.eval()
+
+
+def set_train_mode(model, encoder_frozen):
+    """
+    Put the model in training mode at the start of an epoch.
+
+    model.train() alone would also switch stochastic depth back on inside the
+    encoder. A frozen encoder must behave the same at every step, and the same
+    for all three sets of weights (the DINOv3 encoder has no stochastic depth
+    by default, the other two have), so it is kept in evaluation mode.
+    """
+    model.train()
+    if encoder_frozen:
+        model.encoder.eval()
 
 
 def set_seed(seed):
@@ -198,6 +229,9 @@ def parse_args(argv=None):
                    help="stochastic depth for the DINOv3 (timm) encoder; 0.1 matches what the "
                         "torchvision ImageNet and PanEcho encoders already use. Default 0 keeps "
                         "the earlier DINOv3 runs reproducible")
+    p.add_argument("--freeze-encoder", action="store_true",
+                   help="keep the pretrained encoder fixed and train only the decoder "
+                        "(the usual protocol for comparing foundation models)")
     p.add_argument("--no-pretrained", action="store_true",
                    help="start the PVTv2 encoder from random weights")
     p.add_argument("--data-root", default=os.path.join(ROOT, "data", "processed"),
@@ -231,6 +265,9 @@ def main(argv=None):
     # so the option would be silently ignored for them. Refuse instead.
     if args.drop_path_rate and args.model != "convnext_dinov3":
         raise SystemExit("--drop-path-rate only applies to --model convnext_dinov3")
+    # The U-Net has no separate pretrained encoder to freeze.
+    if args.freeze_encoder and args.model == "unet":
+        raise SystemExit("--freeze-encoder needs a model with a pretrained encoder")
 
     set_seed(args.seed)
 
@@ -248,6 +285,8 @@ def main(argv=None):
 
     model = build_model(args.model, pretrained=not args.no_pretrained,
                         drop_path_rate=args.drop_path_rate).to(device)
+    if args.freeze_encoder:
+        freeze_encoder(model)
     criterion = CombinedLoss(num_classes=4)
     optimizer = build_optimizer(model, args.lr, args.encoder_lr)
 
@@ -262,6 +301,7 @@ def main(argv=None):
         "code_version": code_version(),
         "torch_version": torch.__version__,
         "n_parameters": sum(p.numel() for p in model.parameters()),
+        "n_trainable_parameters": sum(p.numel() for p in model.parameters() if p.requires_grad),
         "n_train_patients": len(patients),
         "n_train_samples": len(indices),
         "steps_per_epoch_used": args.steps_per_epoch or len(train_loader),
@@ -272,7 +312,8 @@ def main(argv=None):
 
     print(f"Run {name}: {len(patients)} patients, {len(indices)} samples, "
           f"{config['steps_per_epoch_used']} steps per epoch, "
-          f"{config['n_parameters'] / 1e6:.1f} M parameters, device {device}")
+          f"{config['n_parameters'] / 1e6:.1f} M parameters "
+          f"({config['n_trainable_parameters'] / 1e6:.1f} M trainable), device {device}")
 
     score_keys = [f"{v}_{n}" for v in VIEWS for n in CLASS_NAMES.values()]
     metrics_path = os.path.join(run_dir, "metrics.csv")
@@ -290,7 +331,7 @@ def main(argv=None):
     last_scores = None
     for epoch in range(1, args.epochs + 1):
         started = time.time()
-        model.train()
+        set_train_mode(model, args.freeze_encoder)
         total_loss = 0.0
         for _ in range(steps_per_epoch):
             images, masks = next(batches)
