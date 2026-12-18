@@ -1286,3 +1286,60 @@ is still the shared, untuned 1e-4. The statement supported here is "DINOv3
 is lower in this setup, and stochastic depth is not the reason", not
 "DINOv3 features are worse for echocardiography". The frozen-encoder run
 (stage 5d) addresses the features question more directly.
+
+## Stage 5d: frozen encoder, only the decoder trained (2026-12-18)
+
+Question: how good are the pretrained features as they are, without
+fine-tuning? And, after stage 5e: is DINOv3 lower because of its features or
+because of how it responds to our fine-tuning recipe?
+
+Change: `--freeze-encoder` (commit `4f96ab5`). The encoder weights are not
+updated and the encoder stays in evaluation mode during training, so
+stochastic depth is off for all three encoders alike. Only the decoder
+(10.5 M of 38.3 M parameters) is trained, with the same recipe as before
+(30 epochs x 100 steps, decoder learning rate 1e-3, seeds 0, 1, 2, subset
+seed 0). Kaggle notebook `echo-stage5d`, 18 runs. Per-run numbers, with the
+18 fine-tuned runs of stages 3 and 4 for comparison, in
+`results/stage5d_per_run.csv`.
+
+Validation mean Dice (mean of epochs 26-30, then mean +/- SD over 3 seeds):
+
+| Encoder | 10 % frozen | 10 % fine-tuned | 100 % frozen | 100 % fine-tuned |
+|---|---|---|---|---|
+| PanEcho | 0.8819 +/- 0.0013 | 0.8905 +/- 0.0016 | 0.9045 +/- 0.0011 | 0.9127 +/- 0.0006 |
+| ImageNet | 0.8621 +/- 0.0020 | 0.8738 +/- 0.0028 | 0.8992 +/- 0.0008 | 0.9105 +/- 0.0008 |
+| DINOv3 | 0.8577 +/- 0.0033 | 0.8583 +/- 0.0063 | 0.8973 +/- 0.0014 | 0.9067 +/- 0.0001 |
+
+Differences between encoders, seed by seed (frozen), with the fine-tuned
+mean difference for comparison:
+
+| Difference | 10 % frozen | 10 % fine-tuned | 100 % frozen | 100 % fine-tuned |
+|---|---|---|---|---|
+| PanEcho - ImageNet | +0.0208, +0.0164, +0.0224 (mean +0.0199) | +0.0166 | +0.0051, +0.0038, +0.0070 (mean +0.0053) | +0.0022 |
+| DINOv3 - ImageNet | -0.0067, -0.0061, -0.0003 (mean -0.0044) | -0.0155 | -0.0033, -0.0030, +0.0006 (mean -0.0019) | -0.0038 |
+
+Frozen minus fine-tuned, mean over seeds: ImageNet -0.0118 (10 %) and
+-0.0114 (100 %); PanEcho -0.0085 and -0.0083; DINOv3 -0.0006 and -0.0094.
+
+Reading:
+- The PanEcho advantage is in the pretrained features themselves: it is
+  present with a frozen encoder in all six seed comparisons, and it is larger
+  frozen than fine-tuned at both label levels. Fine-tuning narrows the gap.
+- Frozen DINOv3 features are close to ImageNet features (within 0.002 to
+  0.004 on average; one of three seeds shows no difference at each label
+  level). The large DINOv3 deficit at 10 % in stages 3 / 4 (-0.016) therefore
+  comes mostly from fine-tuning, not from the features: at 10 % fine-tuning
+  did not improve DINOv3 on average (per seed -0.011, +0.002, +0.007 frozen
+  minus fine-tuned), while it improved ImageNet by 0.012 and PanEcho by 0.009.
+  Why is not tested; the shared encoder learning rate (1e-4) is the obvious
+  candidate.
+- Freezing costs ImageNet and PanEcho about 0.01 at both label levels. A
+  frozen PanEcho encoder with 40 patients (0.8819) is above a fine-tuned
+  ImageNet encoder with 40 patients (0.8738).
+
+Limits: this is "frozen encoder + trainable decoder", not a linear probe;
+the 10.5 M-parameter decoder can compensate for part of a difference between
+features. Three seeds; same 50 validation patients. PanEcho is supervised
+multi-task pretraining on echo labels that include chamber size and function,
+so "better features" here is not a statement about self-supervised echo
+models.
