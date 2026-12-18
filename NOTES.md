@@ -1244,3 +1244,45 @@ Limits of this result:
 - Possible explanations (pretraining makes models less dependent on absolute
   brightness; PanEcho relies on fine speckle texture that is lost when the
   image is smoothed or downsampled) are not tested here.
+## Stage 5e: DINOv3 re-run with stochastic depth (2026-12-17)
+
+Question: the stage 5b audit confirmed that the DINOv3 (timm) encoder had
+trained without stochastic depth, while the ImageNet and PanEcho encoders
+had it (0 to 0.1 over 18 blocks). Was that why DINOv3 scored lowest?
+
+Change: `--drop-path-rate 0.1` for `convnext_dinov3` (commit `a68fd55`);
+everything else identical to stages 3 and 4 (30 epochs x 100 steps, same
+learning rates, seeds 0, 1, 2, subset seed 0). Kaggle notebook
+`echo-stage5e`, 6 runs. Per-run numbers, with the 6 earlier DINOv3 runs for
+comparison, in `results/stage5e_per_run.csv`.
+
+Validation mean Dice (mean of epochs 26-30, then mean +/- SD over 3 seeds):
+
+| Model | 10 % (40 patients) | 100 % (400 patients) |
+|---|---|---|
+| DINOv3, no stochastic depth (stages 3 / 4) | 0.8583 +/- 0.0063 | 0.9067 +/- 0.0001 |
+| DINOv3, stochastic depth 0.1 | 0.8632 +/- 0.0071 | 0.9027 +/- 0.0011 |
+| ImageNet (for reference) | 0.8738 +/- 0.0028 | 0.9105 +/- 0.0008 |
+| PanEcho (for reference) | 0.8905 +/- 0.0016 | 0.9127 +/- 0.0006 |
+
+With minus without stochastic depth, seed by seed: 10 % +0.0015, +0.0115,
++0.0015 (mean +0.005); 100 % -0.0049, -0.0043, -0.0028 (mean -0.004).
+
+Reading:
+- The missing stochastic depth does not explain why DINOv3 is below
+  ImageNet. With it, DINOv3 is still below ImageNet at both label levels,
+  and the order PanEcho > ImageNet > DINOv3 is unchanged.
+- At 10 % the change is positive in all three seeds but two of the three
+  differences are about 0.001, inside the seed-to-seed spread (SD 0.006 to
+  0.007); it is not counted as an improvement.
+- At 100 % it is slightly worse in all three seeds. The new runs are also
+  lower at epochs 6-10 (mean 0.8956 against 0.9001) and have a higher
+  training loss over epochs 26-30 (0.064 to 0.072 against 0.052 to 0.056),
+  which would fit slower convergence within the fixed 3000 steps; this was
+  not tested.
+
+Limits: three seeds; same 50 validation patients; the DINOv3 learning rate
+is still the shared, untuned 1e-4. The statement supported here is "DINOv3
+is lower in this setup, and stochastic depth is not the reason", not
+"DINOv3 features are worse for echocardiography". The frozen-encoder run
+(stage 5d) addresses the features question more directly.
