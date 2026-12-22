@@ -16,8 +16,9 @@ Usage (CPU is enough: 200 images per run):
         --data-root data/processed_edes --out results/stage6_phases_per_run.csv
 
 Output: one row per run and phase with the mean Dice over the three structures
-and both views (same definition as "mean" in train.evaluate) and the Dice of
-each structure.
+and both views (same definition as "mean" in train.evaluate) the Dice of each
+structure, and for the left ventricle the standard deviation over images and the
+lowest single-image Dice.
 """
 
 import argparse
@@ -69,7 +70,12 @@ def evaluate_run(model, samples, device, batch_size=16):
     for phase in PHASES:
         of_phase = [r for r in rows if r["phase"] == phase]
         mean3, per_structure = R.mean_dice(of_phase)
-        result.append({"phase": phase, "n_images": len(of_phase), "mean3": mean3, **per_structure})
+        # Why: a mean can hide a few badly wrong masks, and a single bad ES mask
+        # is enough to give an impossible ejection fraction. The spread over
+        # images and the worst image show whether that happens.
+        lv = np.array([r["lv"] for r in of_phase if not np.isnan(r["lv"])])
+        result.append({"phase": phase, "n_images": len(of_phase), "mean3": mean3, **per_structure,
+                       "lv_sd": float(lv.std(ddof=1)), "lv_min": float(lv.min())})
     return result
 
 
@@ -111,7 +117,8 @@ def main(argv=None):
     print(f"{len(runs)} runs, {len(samples)} validation images "
           f"(ED {counts['ED']}, ES {counts['ES']}), device {device}")
 
-    header = ["model", "fraction", "seed", "phase", "n_images", "mean3", "lv", "myo", "la"]
+    header = ["model", "fraction", "seed", "phase", "n_images", "mean3", "lv", "myo", "la",
+              "lv_sd", "lv_min"]
     table = []
     for run in runs:
         model = R.load_run(run, device)
@@ -119,15 +126,18 @@ def main(argv=None):
         for row in result:
             table.append([run["model"], run["fraction"], run["seed"], row["phase"], row["n_images"],
                           round(row["mean3"], 4), round(row["lv"], 4),
-                          round(row["myo"], 4), round(row["la"], 4)])
+                          round(row["myo"], 4), round(row["la"], 4),
+                          round(row["lv_sd"], 4), round(row["lv_min"], 4)])
         ed, es = result[0], result[1]
         # Why: ED here and the ED number in the training log are the same
         # weights on the same images, so they must agree. A difference means
         # the weights or the data are not the ones the log describes.
         logged = logged_ed_mean(run)
         check = "" if logged is None or args.limit_images else f" | log ED {logged:.4f}"
-        print(f"{run['run_name']}: ED mean {ed['mean3']:.4f} lv {ed['lv']:.4f} | "
-              f"ES mean {es['mean3']:.4f} lv {es['lv']:.4f}{check}")
+        print(f"{run['run_name']}: ED mean {ed['mean3']:.4f} lv {ed['lv']:.4f} "
+              f"(sd {ed['lv_sd']:.3f}, min {ed['lv_min']:.3f}) | "
+              f"ES mean {es['mean3']:.4f} lv {es['lv']:.4f} "
+              f"(sd {es['lv_sd']:.3f}, min {es['lv_min']:.3f}){check}")
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     R.write_csv(args.out, header, table)

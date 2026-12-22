@@ -79,6 +79,10 @@ def test_ed_row_equals_the_training_log_definition_and_es_is_separate(tmp_path):
     assert rows["ED"]["lv"] == pytest.approx((logged["4CH_lv"] + logged["2CH_lv"]) / 2, abs=1e-6)
     # The fake ES images differ from the ED ones, so the two rows must differ.
     assert rows["ES"]["mean3"] != pytest.approx(rows["ED"]["mean3"], abs=1e-6)
+    # Spread and worst image of the left ventricle, per phase.
+    for phase in ("ED", "ES"):
+        assert rows[phase]["lv_sd"] > 0
+        assert rows[phase]["lv_min"] < rows[phase]["lv"]
 
 
 def test_main_writes_one_row_per_run_and_phase(tmp_path):
@@ -95,3 +99,4 @@ def test_main_writes_one_row_per_run_and_phase(tmp_path):
         rows = list(csv.DictReader(fh))
     assert [(r["seed"], r["phase"], r["n_images"]) for r in rows] == [
         ("0", "ED", "4"), ("0", "ES", "4"), ("1", "ED", "4"), ("1", "ES", "4")]
+    assert "lv_sd" in rows[0] and "lv_min" in rows[0]
