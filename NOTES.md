@@ -1412,3 +1412,96 @@ Not done:
   taken out of the perturbation list; see stage 5b).
 - Tuning the DINOv3 learning rate. Stage 5d suggests fine-tuning, not the
   features, is where DINOv3 falls behind; this was not followed up.
+
+## Stage 6a: retraining on ED + ES frames (2026-12-22)
+
+Why. Stage 6 scores the left ventricle at end-diastole (ED) and end-systole
+(ES) on another dataset by segmenting each frame directly. Every model so far
+was trained on ED frames only. The original pipeline of this repository does
+not segment ES at all: it segments ED and carries that mask to ES by
+registration, and its README reports that segmenting ES directly with the
+ED-trained U-Net gave a similar mean Dice but about twice the spread, with
+failures bad enough to give impossible ejection fractions. Registration is not
+practical for 30 models x 1,277 videos and would mix registration error into a
+comparison of encoders, so the models were retrained with ES frames included.
+
+What changed. `data/preprocess.py` can write a second cache,
+`data/processed_edes/`, built by `data/run_preprocessing_edes.py`: training
+1,600 files and validation 200 (400 and 50 patients x 2 views x 2 phases). ED
+files keep their old names and are identical to the old cache (900 files
+compared, none different); ES files end in `_ES.npz`. `train.py` is unchanged:
+it trains on every file, and its per-view validation filter still selects ED
+only, so the logged Dice has the same definition as in stages 3 to 5.
+
+"10 %" still means 40 patients, but 160 images instead of 80. The number of
+optimiser steps is unchanged (30 epochs x 100 steps). The new 10 % numbers
+therefore compare models with each other; they are not the old 10 % numbers at
+the same label budget.
+
+Runs. 5 models x 2 label fractions x 3 seeds = 30 runs, code `53353e9`, 7.25
+GPU hours. Mean Dice over the three structures and both views on the 50
+validation patients, ED frames, mean of epochs 26-30, mean +/- SD over seeds.
+Per-run values in `results/stage6_train_per_run.csv`.
+
+| Model | 10 %, ED + ES | 10 %, ED only (stage 4) | 100 %, ED + ES | 100 %, ED only (stage 3) |
+|---|---|---|---|---|
+| U-Net | 0.8685 +/- 0.0014 | 0.8600 | 0.9014 +/- 0.0015 | 0.8953 |
+| PVTv2-RTA | 0.8830 +/- 0.0033 | 0.8756 | 0.9088 +/- 0.0021 | 0.9090 |
+| ConvNeXt-T, ImageNet | 0.8810 +/- 0.0012 | 0.8738 | 0.9094 +/- 0.0005 | 0.9105 |
+| ConvNeXt-T, PanEcho | 0.8980 +/- 0.0006 | 0.8905 | 0.9129 +/- 0.0005 | 0.9127 |
+| ConvNeXt-T, DINOv3 | 0.8729 +/- 0.0036 | 0.8583 | 0.9027 +/- 0.0052 | 0.9067 |
+
+- Adding ES frames did not cost ED accuracy. At 10 % every model improved
+  (+0.007 to +0.015; all 15 seed-level differences positive). At 100 % the
+  pretrained models are unchanged within about 0.001, except DINOv3 (-0.004,
+  seeds +0.001, -0.004, -0.009); the U-Net improved by +0.006.
+- The stage 3 and 4 finding repeats on independently retrained models.
+  PanEcho minus ImageNet: +0.0171 at 10 % (seeds +0.018, +0.016, +0.017) and
+  +0.0035 at 100 % (+0.0035 in each seed). DINOv3 minus ImageNet: -0.008 at
+  10 % and -0.007 at 100 %, with seeds from -0.001 to -0.012.
+
+## Stage 6b: ED and ES on the CAMUS validation patients (2026-12-22)
+
+`evaluate_phases.py` scores the 30 last-epoch models on the 200 validation
+images, 100 per phase. Its ED mean equals the ED mean in the training log for
+every run (largest difference 0.00005), which confirms that the weights
+downloaded from Kaggle are the ones the logs describe. Per-run values in
+`results/stage6_phases_per_run.csv`.
+
+Left ventricle Dice, mean over seeds. "SD" is over the 100 images of a run,
+"lowest" is the worst single image, both averaged over the three seeds.
+
+| Model | Labels | ED | ED SD | ED lowest | ES | ES SD | ES lowest |
+|---|---|---|---|---|---|---|---|
+| U-Net | 10 % | 0.930 | 0.035 | 0.79 | 0.903 | 0.064 | 0.61 |
+| PVTv2-RTA | 10 % | 0.938 | 0.030 | 0.81 | 0.910 | 0.055 | 0.65 |
+| ConvNeXt-T, ImageNet | 10 % | 0.933 | 0.027 | 0.84 | 0.908 | 0.060 | 0.58 |
+| ConvNeXt-T, PanEcho | 10 % | 0.946 | 0.019 | 0.89 | 0.917 | 0.051 | 0.64 |
+| ConvNeXt-T, DINOv3 | 10 % | 0.930 | 0.028 | 0.85 | 0.904 | 0.055 | 0.62 |
+| U-Net | 100 % | 0.941 | 0.028 | 0.84 | 0.917 | 0.051 | 0.66 |
+| PVTv2-RTA | 100 % | 0.950 | 0.021 | 0.89 | 0.926 | 0.046 | 0.67 |
+| ConvNeXt-T, ImageNet | 100 % | 0.951 | 0.021 | 0.87 | 0.927 | 0.049 | 0.64 |
+| ConvNeXt-T, PanEcho | 100 % | 0.952 | 0.021 | 0.88 | 0.930 | 0.042 | 0.72 |
+| ConvNeXt-T, DINOv3 | 100 % | 0.947 | 0.030 | 0.75 | 0.925 | 0.047 | 0.69 |
+
+- ES is learned: LV Dice at ES is 0.90 to 0.93.
+- ES stays less reliable than ED. Its mean is 0.02 to 0.03 lower and its
+  spread over images about twice as large (0.040 to 0.077 against 0.019 to
+  0.039), in all 30 runs. Training on ES did not remove this.
+- No model fails outright: the worst single ES image over all 30 runs scores
+  0.51.
+- PanEcho minus ImageNet on ES: +0.009 at 10 % (seeds +0.005, +0.012,
+  +0.011), +0.004 at 100 % (+0.001, +0.004, +0.007).
+- For orientation only: the README gives 0.916 +/- 0.032 for the ES mask
+  propagated by registration from a perfect ED mask. The U-Net here reaches
+  0.917 +/- 0.051 by segmenting ES directly. The two were not measured on the
+  same set of images, so this is not a paired comparison; it agrees with the
+  earlier observation that direct ES segmentation matches registration on
+  average and is more variable.
+
+Limits. Last-epoch weights, not the mean of epochs 26-30. The same 50
+validation patients as every other stage. The SD and the lowest value describe
+single images, not patients. Stage 6 measures segmentation at ED and ES; it
+does not test the ED + registration pipeline, and an ejection fraction taken
+from two directly segmented frames should be expected to be noisier than the
+Dice values suggest, because the ES error is the larger one.
