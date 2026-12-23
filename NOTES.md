@@ -1505,3 +1505,44 @@ single images, not patients. Stage 6 measures segmentation at ED and ES; it
 does not test the ED + registration pipeline, and an ejection fraction taken
 from two directly segmented frames should be expected to be noisier than the
 Dice values suggest, because the ES error is the larger one.
+
+## Stage 6d: prediction, written before the EchoNet-Dynamic test split is opened (2026-12-23)
+
+Committed before any model has seen an EchoNet-Dynamic video; the commit date
+is the record of that. EchoNet-Dynamic itself (Stanford) is not in PanEcho's
+pretraining data: PanEcho was developed on Yale-New Haven Health System
+echocardiograms from 2016-2022, with other cohorts used for validation only.
+
+What is measured. Left-ventricle Dice on the 1,277 TEST videos, at the ED and
+ES traced frames, for the 30 models of stage 6a (last-epoch weights). A model's
+score is the mean over videos; a model type's score is the mean over its three
+seeds. No image normalisation, flipping or tuning for EchoNet; no model is
+retrained. The TRAIN-split checks (`check_echonet.py`) found the left ventricle
+in the same position and orientation as in CAMUS, so no flipping is needed.
+
+Primary number: LV Dice averaged over ED and ES.
+Primary comparison: PanEcho minus ImageNet at 10 %, paired by video, 95 %
+bootstrap interval over videos. Everything else is secondary.
+
+Predictions.
+1. Every model scores lower on EchoNet than on CAMUS validation (CAMUS LV:
+   ED 0.93-0.95, ES 0.90-0.93).
+2. ES stays below ED for every model.
+3. The U-Net loses more than the pretrained models (EchoNet input is about one
+   third darker, 0.130 against 0.193; stage 5b showed the U-Net is the
+   brightness-sensitive model).
+4. At 10 %, PanEcho beats ImageNet (interval above zero).
+5. At 100 %, PanEcho and ImageNet are not distinguishable, or ImageNet is
+   ahead: EchoNet frames are 112 x 112, and stage 5b showed PanEcho loses more
+   at that resolution.
+
+Acceptance threshold. The transfer is called successful if the best 100 %
+model reaches LV Dice >= 0.85 at ED and >= 0.80 at ES. Below that, the result
+is reported as a failure to transfer; causes are investigated only after the
+result is written down, and any re-run is labelled as done after seeing the
+test set.
+
+Reported alongside. Number of test videos without two tracings, and with a
+frame size other than 112 x 112 (none are excluded). EF as a secondary result:
+from predicted and from reference masks with the same single-plane area-length
+formula, reported as mean absolute difference and correlation.
