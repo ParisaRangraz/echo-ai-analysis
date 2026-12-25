@@ -1546,3 +1546,55 @@ Reported alongside. Number of test videos without two tracings, and with a
 frame size other than 112 x 112 (none are excluded). EF as a secondary result:
 from predicted and from reference masks with the same single-plane area-length
 formula, reported as mean absolute difference and correlation.
+
+## Stage 6e: result on the EchoNet-Dynamic test split (2026-12-25)
+
+Run once, after the prediction (stage 6d, commit `c0d43fd`). 1,277 test
+videos, 1,276 evaluated (one has no tracing; none unreadable; all 112 x 112).
+LV Dice, mean over three seeds; in brackets the drop from CAMUS validation
+(stage 6b). Per-run means in `results/stage6_test_summary.csv`; per-video
+values stay outside the repository (data terms). Script: `evaluate_echonet.py`.
+
+| Model | 10 %: ED / ES | 10 %: seed range | 100 %: ED / ES | 100 %: seed range |
+|---|---|---|---|---|
+| U-Net | 0.553 / 0.515 (-0.38) | 0.26 - 0.69 | 0.706 / 0.660 (-0.24) | 0.50 - 0.80 |
+| PVTv2-RTA | 0.794 / 0.733 (-0.15) | 0.72 - 0.79 | 0.864 / 0.837 (-0.09) | 0.83 - 0.88 |
+| ConvNeXt-T, ImageNet | 0.780 / 0.759 (-0.15) | 0.64 - 0.86 | 0.876 / 0.851 (-0.08) | 0.85 - 0.88 |
+| ConvNeXt-T, PanEcho | 0.882 / 0.862 (-0.06) | 0.865 - 0.877 | 0.895 / 0.872 (-0.06) | 0.879 - 0.889 |
+| ConvNeXt-T, DINOv3 | 0.871 / 0.843 (-0.06) | 0.84 - 0.87 | 0.902 / 0.871 (-0.05) | 0.880 - 0.893 |
+
+(Seed range: per-seed LV Dice averaged over ED and ES.)
+
+Against the prediction:
+- Acceptance threshold met: the best 100 % model (DINOv3) reaches 0.902 at ED
+  and 0.871 at ES.
+- 1 (all lower than on CAMUS): confirmed, drops of 0.05 to 0.38.
+- 2 (ES below ED): confirmed for every model type.
+- 3 (U-Net loses most): confirmed, by a wide margin.
+- 4 (PanEcho > ImageNet at 10 %): confirmed. +0.103, 95 % interval over
+  videos [+0.099, +0.106]; per seed +0.24, +0.07, +0.006.
+- 5 (PanEcho not ahead of ImageNet at 100 %): not confirmed. PanEcho is ahead,
+  +0.020 [+0.017, +0.023]; per seed +0.032, +0.017, +0.011.
+
+What this adds to the CAMUS results:
+- On a second hospital the choice of encoder matters far more than on CAMUS:
+  differences between models reach 0.35, against 0.01 to 0.02 on CAMUS
+  validation.
+- Seed-to-seed spread, about 0.002 on CAMUS, becomes large out of domain for
+  the U-Net (0.26 to 0.69 at 10 %), ImageNet (0.64 to 0.86 at 10 %) and
+  PVTv2-RTA, but stays small for PanEcho (0.012 at 10 %). Models that look
+  equivalent on the source hospital can differ widely on another, and
+  echocardiography pretraining reduced that risk here.
+- DINOv3, the lowest pretrained model on CAMUS, is level with PanEcho on
+  EchoNet at 100 %.
+- EF (secondary), single-plane area-length on predicted vs reference masks:
+  median absolute difference about 11 to 17 points for the pretrained ConvNeXt
+  models, much worse for the U-Net. EF from two directly segmented frames is
+  not reliable here, as stage 6b anticipated.
+
+Limits. The bootstrap interval resamples videos, not training seeds; with
+three seeds the size of the 10 % difference depends strongly on one ImageNet
+seed that failed on EchoNet. EchoNet input is darker and 112 x 112; neither was
+corrected, by design. Tracing conventions differ between datasets, which lowers
+every model's Dice by an unknown common amount. One external dataset, apical
+four-chamber only.
