@@ -1,25 +1,33 @@
 cff-version: 1.2.0
-title: "Echo AI Analysis: an end-to-end pipeline for echocardiographic segmentation, motion tracking and ejection fraction estimation"
+title: "Echo AI Analysis: pretrained encoders, label efficiency, robustness and external validation for echocardiographic segmentation, with an end-to-end ejection fraction pipeline"
 message: "If you use this software or its findings in your work, please cite it."
 type: software
 authors:
   - family-names: Rangraz
     given-names: Parisa
-    orcid: ""
+    orcid: "https://orcid.org/0000-0002-3580-3298"
 repository-code: "https://github.com/ParisaRangraz/echo-ai-analysis"
+date-released: "2026-12-25"
 abstract: >-
-  An end-to-end pipeline for echocardiographic image analysis on the public
-  CAMUS dataset: speckle denoising, multi-structure segmentation of the apical
-  two- and four-chamber views, deformable registration to propagate the
-  end-diastolic mask through the cardiac cycle, biplane Simpson volume
-  estimation, and classification of left ventricular ejection fraction.
-  Three segmentation architectures are compared end to end, including a
-  reverse-attention decoder on a PVTv2 encoder.
+  Deep learning for echocardiography on public data, in two parts. Part 1
+  compares a U-Net, a PVTv2 encoder and ConvNeXt-Tiny encoders pretrained on
+  natural images (ImageNet, DINOv3) or on echocardiograms (PanEcho), trained
+  on CAMUS with 10 to 100 percent of the labels and three seeds, tested under
+  physics-inspired image degradations, and validated once on EchoNet-Dynamic,
+  a different hospital. Part 2 is an end-to-end pipeline on CAMUS: speckle
+  denoising, multi-structure segmentation of the apical two- and four-chamber
+  views, deformable registration to propagate the end-diastolic mask,
+  biplane Simpson volumes and ejection fraction classification, with ONNX
+  export, Docker and continuous integration.
 keywords:
   - echocardiography
   - medical image segmentation
+  - pretrained encoders
+  - transfer learning
+  - external validation
   - image registration
   - ejection fraction
   - ultrasound
   - CAMUS
+  - EchoNet-Dynamic
 license: MIT
