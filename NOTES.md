@@ -812,3 +812,789 @@ on: the quantized model was smaller and slightly less accurate, and also slower.
   trained models are saved to disk, so evaluation does not require retraining.
 - **Long runs write results to CSV after every patient** and save a model
   checkpoint after every epoch, so hours of computation survive an interruption.
+
+---
+
+## v2: repeating the architecture comparison with seeds (branch `v2-experiments`)
+
+Started 2026-12-07. Everything in this section is on the validation split
+(50 patients). The test split has not been read.
+
+### Why
+
+The earlier comparison (U-Net 0.947 vs PVTv2-RTA 0.951 LV Dice, 4CH) came from
+one training run per model, with no fixed seed. A difference of 0.004 cannot be
+interpreted without knowing how much a single model moves between runs.
+
+### What was added
+
+- `train.py`: one training script for all four models, with `--seed`,
+  `--train-fraction` (patient-level, nested subsets), GPU support, and
+  validation Dice recorded after every epoch. Defaults match the earlier
+  scripts (15 epochs, batch 8, same loss and learning rates).
+- `data/subsets.py` and `tests/test_subsets.py`: patient-level subset
+  selection and 11 tests for it.
+
+### Check that the new code matches the old
+
+`python train.py --model unet --eval-only --weights models/unet_ed_both_views.pt`
+on the existing U-Net weights gave 4CH LV 0.947, myocardium 0.871, LA 0.866,
+the same as the README table (2CH: 0.943, 0.865, 0.853; mean 0.8907). The new
+evaluation code therefore reproduces the old numbers.
+
+### Stage 2: four models x three seeds (0, 1, 2), 15 epochs, 100 % of patients
+
+Run on Kaggle (Tesla T4), about 3.5 minutes per run. Mean Dice over the three
+structures and both views; mean +/- standard deviation over seeds.
+
+| Model | Last epoch | Mean of epochs 11-15 |
+|---|---|---|
+| U-Net | 0.8994 +/- 0.0039 | 0.8950 +/- 0.0027 |
+| PVTv2 (attention gate) | 0.9011 +/- 0.0037 | 0.9040 +/- 0.0014 |
+| PVTv2-RTA | 0.9040 +/- 0.0021 | 0.9049 +/- 0.0006 |
+| PVTv2-RTA-transformer | 0.9033 +/- 0.0034 | 0.9039 +/- 0.0017 |
+
+LV Dice, 4CH, last epoch: 0.9453 +/- 0.0047, 0.9467 +/- 0.0042,
+0.9480 +/- 0.0010, 0.9503 +/- 0.0012.
+
+### What it shows
+
+- **Last-epoch numbers do not separate the models.** The ranges across seeds
+  overlap for every pair.
+- **Part of the noise is epoch-to-epoch.** Within one run, mean Dice moves by
+  about 0.003-0.005 (standard deviation) over the last five epochs, and LA Dice
+  by about 0.01. Reporting the last epoch alone is therefore partly luck.
+- **Averaged over epochs 11-15, the three PVTv2 models are above the U-Net by
+  about 0.009 mean Dice**, and each PVTv2 seed is above each U-Net seed. The
+  gain is mostly in myocardium and left atrium, not in the LV cavity. With
+  three seeds this is moderate evidence, not proof.
+- **The three PVTv2 decoders are indistinguishable** (0.9040, 0.9049, 0.9039).
+  The earlier conclusion that reverse attention improves on the attention gate
+  was drawn from one run per model and is not supported by three.
+- **The U-Net had not converged at 15 epochs.** Its best epoch was 14 or 15 in
+  every run; the PVTv2 models peaked between epochs 9 and 14. Some of the gap
+  to the U-Net may therefore be a training-length effect.
+
+### Consequences for the README (to apply when v2 is merged)
+
+- Replace single-run validation numbers with mean +/- SD over seeds.
+- Withdraw or soften the claim that reverse attention beats the attention gate.
+- State the U-Net vs PVTv2 difference as about 0.009 mean Dice, mostly outside
+  the LV cavity, with the caveats above.
+
+### Open decisions
+
+- Number of epochs for all later experiments. A 40-epoch run of U-Net and
+  PVTv2-RTA (seed 0) is being used to decide.
+- Which PVTv2 variant to carry forward. Proposed: PVTv2-RTA, because the ONNX
+  and Docker path is built on it and no variant is measurably better.
+- How to report a run: last epoch, mean of the last five, or best-on-validation
+  (the last is optimistic when reported on the same split).
+
+Raw outputs: `stage2_results.zip` from the Kaggle notebook (config, per-epoch
+metrics and final scores for each run; no model weights).
+
+### 40-epoch check (seed 0, validation only)
+
+One run each of U-Net and PVTv2-RTA for 40 epochs, to choose the training
+length. Mean Dice (3 structures, both views) averaged over blocks of five
+epochs; the SD is across the epochs inside the block. The log line for U-Net
+epoch 24 was lost, so that block has four values.
+
+| Epochs | U-Net | SD | PVTv2-RTA | SD | Difference |
+|---|---|---|---|---|---|
+| 11-15 | 0.8920 | 0.0090 | 0.9041 | 0.0015 | 0.0121 |
+| 16-20 | 0.8936 | 0.0110 | 0.9054 | 0.0034 | 0.0119 |
+| 21-25 | 0.8980 | 0.0051 | 0.9099 | 0.0013 | 0.0120 |
+| 26-30 | 0.8969 | 0.0043 | 0.9095 | 0.0015 | 0.0126 |
+| 31-35 | 0.8982 | 0.0031 | 0.9087 | 0.0011 | 0.0105 |
+| 36-40 | 0.9007 | 0.0010 | 0.9098 | 0.0014 | 0.0091 |
+
+- Both models flatten at about epoch 21. PVTv2-RTA stays between 0.907 and
+  0.912 from epoch 21 to 40 while its training loss falls from 0.07 to 0.04:
+  no drop from overfitting. U-Net gains about 0.003 more by epoch 40.
+- 15 epochs was too short for both models, not only for U-Net.
+- The gap stays between 0.009 and 0.013 in every block, so it is not explained
+  by U-Net being under-trained. One seed only.
+- Best-on-validation is optimistic: U-Net best epoch 0.9037 against a plateau
+  mean of about 0.898.
+
+Rule adopted for later experiments (2026-12-07): 30 epochs for every model;
+the reported number of a run is the mean of its last five epochs (26-30), then
+mean and SD over three seeds. Best-on-validation is not reported. For the
+label-fraction experiments the number of optimiser steps, not epochs, may need
+to be held fixed; to be decided at that stage.
+
+Raw outputs: `e40_results.zip`.
+
+### Stage 3: one encoder architecture, three sets of pretrained weights
+
+Code: `models/convnext_unet.py` (commit `c0df1d2`). ConvNeXt-Tiny encoder with
+the reverse-attention decoder of PVTv2-RTA; only the encoder's starting weights
+change: ImageNet-1k supervised (torchvision), PanEcho (supervised multi-task on
+about one million echo videos; weights CC BY-NC-SA 4.0) and DINOv3
+(self-supervised on natural images, distilled ConvNeXt-Tiny, loaded through
+timm; DINOv3 License). No fine-tuned weights are published. The ConvNeXt
+models normalise the input with the ImageNet mean and SD (the values torchvision
+and timm report for these weights were read on Kaggle and match the code); the
+PVTv2 models do not normalise, which is an open difference between the two
+families.
+
+Run on Kaggle as a background version (`echo-stage3`, version 1): 5 models x
+seeds 0, 1, 2, 30 epochs, 100 % of the training patients, validation only.
+Reported number per run = mean of epochs 26-30; then mean +/- SD over seeds.
+
+| Model | Parameters | Mean Dice | LV 4CH | Myo 4CH | LA 4CH | LV 2CH | Myo 2CH | LA 2CH |
+|---|---|---|---|---|---|---|---|---|
+| U-Net (from scratch) | 2.0 M | 0.8953 +/- 0.0020 | 0.9455 | 0.8597 | 0.8812 | 0.9418 | 0.8608 | 0.8826 |
+| PVTv2-RTA (ImageNet) | 5.0 M | 0.9090 +/- 0.0017 | 0.9503 | 0.8728 | 0.8979 | 0.9469 | 0.8782 | 0.9077 |
+| ConvNeXt-T, ImageNet | 38.3 M | 0.9105 +/- 0.0008 | 0.9533 | 0.8814 | 0.8920 | 0.9492 | 0.8831 | 0.9041 |
+| ConvNeXt-T, PanEcho | 38.3 M | 0.9127 +/- 0.0006 | 0.9538 | 0.8811 | 0.9014 | 0.9494 | 0.8835 | 0.9070 |
+| ConvNeXt-T, DINOv3 | 38.3 M | 0.9067 +/- 0.0001 | 0.9493 | 0.8753 | 0.8903 | 0.9463 | 0.8762 | 0.9028 |
+
+Differences in mean Dice, seed by seed (seeds 0, 1, 2):
+- PanEcho - ImageNet: +0.0012, +0.0035, +0.0020 (mean +0.0022)
+- DINOv3 - ImageNet: -0.0048, -0.0031, -0.0035 (mean -0.0038)
+- ConvNeXt ImageNet - PVTv2-RTA: +0.0019, +0.0029, -0.0001 (mean +0.0016)
+- PVTv2-RTA - U-Net: +0.0124, +0.0115, +0.0172 (mean +0.0137)
+
+What this shows, and what it does not:
+- With all 400 training patients, the three pretrained ConvNeXt encoders are
+  within 0.006 mean Dice of each other. Echo pretraining (PanEcho) is ahead of
+  ImageNet in all three seeds, by about 0.002; the gain is almost entirely in
+  the left atrium of the 4CH view (0.892 -> 0.901). LV and myocardium are equal.
+- DINOv3 is below ImageNet in all three seeds. Its learning rate was not tuned
+  and it is loaded through a different library (timm) than the other two
+  (torchvision), so this is a result for this setup, not a general statement
+  about DINOv3.
+- ConvNeXt-Tiny with ImageNet weights is not distinguishable from PVTv2-RTA,
+  which has an encoder one eighth the size.
+- The SD here is over training seeds only. It does not include the uncertainty
+  from having 50 validation patients, so differences of 0.002 should not be
+  called significant without a paired per-patient analysis.
+- U-Net seed 2 had one bad epoch inside the reporting window (epoch 28: 0.8531,
+  neighbours about 0.90), which lowers its number from about 0.903 to 0.8931.
+  It is kept, because the reporting rule was fixed before the run.
+- Time per epoch on one T4: ConvNeXt 42 s, U-Net 14.5 s, PVTv2-RTA 10.6 s.
+
+Numbers: `results/stage3_summary.csv`, `results/stage3_per_run.csv`.
+Raw outputs: `stage3_results.zip`; last-epoch weights are in the output of the
+Kaggle notebook version (private).
+
+### Stage 4: fewer labelled patients (10 % so far)
+
+Design. Training fractions 10 / 25 / 50 / 100 % of the 400 training patients
+(40 / 100 / 200 / 400), nested patient-level subsets from `data/subsets.py`
+with `--subset-seed 0`, the same five models and seeds 0, 1, 2, the same 50
+validation patients. Every run trains for the same 3000 optimiser steps
+(`--epochs 30 --steps-per-epoch 100`, commit `3ba35d1`), so a run on 40
+patients differs from a run on 400 only in how many patients it saw, not in
+how long it trained. At 100 % this is identical to stage 3 (800 samples / batch
+8 = 100 steps), so those runs are reused. Reporting rule unchanged: mean of the
+last five evaluations, then mean +/- SD over seeds.
+
+Result for 10 % (Kaggle `echo-stage4-f10`, version 1), next to 100 %:
+
+| Model | 100 % (400 patients) | 10 % (40 patients) | Drop |
+|---|---|---|---|
+| U-Net (from scratch) | 0.8953 +/- 0.0020 | 0.8600 +/- 0.0016 | 0.035 |
+| PVTv2-RTA (ImageNet) | 0.9090 +/- 0.0017 | 0.8756 +/- 0.0025 | 0.033 |
+| ConvNeXt-T, ImageNet | 0.9105 +/- 0.0008 | 0.8738 +/- 0.0028 | 0.037 |
+| ConvNeXt-T, PanEcho | 0.9127 +/- 0.0006 | 0.8905 +/- 0.0016 | 0.022 |
+| ConvNeXt-T, DINOv3 | 0.9067 +/- 0.0001 | 0.8583 +/- 0.0063 | 0.048 |
+
+Differences at 10 %, seed by seed (seeds 0, 1, 2):
+- PanEcho - ImageNet: +0.0160, +0.0151, +0.0187 (mean +0.0166; at 100 % it was +0.0022)
+- DINOv3 - ImageNet: -0.0074, -0.0210, -0.0181 (mean -0.0155)
+- ConvNeXt ImageNet - PVTv2-RTA: -0.0013, +0.0029, -0.0068 (mean -0.0018)
+- PVTv2-RTA - U-Net: +0.0161, +0.0129, +0.0179 (mean +0.0156)
+
+Per structure at 10 % (4CH LV / myo / LA, then 2CH LV / myo / LA):
+- U-Net 0.930 / 0.828 / 0.830, 0.920 / 0.823 / 0.829
+- PVTv2-RTA 0.935 / 0.838 / 0.851, 0.930 / 0.838 / 0.861
+- ConvNeXt ImageNet 0.933 / 0.843 / 0.848, 0.929 / 0.845 / 0.846
+- ConvNeXt PanEcho 0.942 / 0.854 / 0.872, 0.938 / 0.860 / 0.877
+- ConvNeXt DINOv3 0.925 / 0.822 / 0.830, 0.920 / 0.820 / 0.834
+
+What this shows:
+- The advantage of echo pretraining grows when labels are scarce: 0.002 with
+  400 patients, 0.017 with 40, in every seed and in all six structure/view
+  scores. PanEcho loses 0.022 going from 400 to 40 patients; the other four
+  models lose 0.033 to 0.048.
+- PanEcho with 40 labelled patients (0.8905) is within 0.005 of the U-Net
+  trained from scratch on 400 (0.8953).
+- ImageNet ConvNeXt-Tiny and PVTv2-RTA remain indistinguishable.
+- DINOv3 in this setup is the weakest pretrained encoder and at 10 % is not
+  distinguishable from the U-Net (untuned learning rate, different library;
+  same caveat as stage 3).
+
+Limits that must stay attached to these numbers:
+- One subset of 40 patients (`--subset-seed 0`). The SD covers training
+  randomness only, not which 40 patients were drawn and not the 50 validation
+  patients. Repeating with other subset seeds is the missing check.
+- Mild overfitting at 10 %: every model peaks early (best epoch 3 to 16) and
+  the pretrained ones then lose 0.002 to 0.004 by the end, with training loss
+  near 0.015. The fixed rule (last five evaluations) is kept, so the reported
+  numbers are slightly below each model's peak; the ranking is the same in the
+  block of epochs 6-10 (PanEcho 0.894, PVTv2-RTA 0.879, ImageNet 0.879,
+  DINOv3 0.864, U-Net 0.857).
+- Validation only. Nothing here has touched a test set.
+
+Numbers: `results/stage4_summary.csv`, `results/stage4_per_run.csv`.
+Raw outputs: `stage4_f10_results.zip`.
+
+### Stage 4, complete: 10 / 25 / 50 / 100 % of the training patients
+
+25 % and 50 % were run the same way as 10 % (Kaggle `echo-stage4-f25` and
+`echo-stage4-f50`, version 1 each; code `8c92feb`, training code unchanged
+since `3ba35d1`; PyTorch 2.11.0+cu130 in every stage-3 and stage-4 run). All
+60 runs completed 30 evaluations. The subsets are nested: the 40 patients are
+inside the 100, inside the 200, inside the 400.
+
+Mean Dice (3 structures, both views), mean +/- SD over seeds 0, 1, 2:
+
+| Model | 10 % (40) | 25 % (100) | 50 % (200) | 100 % (400) |
+|---|---|---|---|---|
+| U-Net (from scratch) | 0.8600 +/- 0.0016 | 0.8841 +/- 0.0018 | 0.8947 +/- 0.0010 | 0.8953 +/- 0.0020 |
+| PVTv2-RTA (ImageNet) | 0.8756 +/- 0.0025 | 0.8957 +/- 0.0011 | 0.9035 +/- 0.0010 | 0.9090 +/- 0.0017 |
+| ConvNeXt-T, ImageNet | 0.8738 +/- 0.0028 | 0.8961 +/- 0.0021 | 0.9059 +/- 0.0009 | 0.9105 +/- 0.0008 |
+| ConvNeXt-T, PanEcho | 0.8905 +/- 0.0016 | 0.9065 +/- 0.0002 | 0.9109 +/- 0.0003 | 0.9127 +/- 0.0006 |
+| ConvNeXt-T, DINOv3 | 0.8583 +/- 0.0063 | 0.8863 +/- 0.0024 | 0.9032 +/- 0.0042 | 0.9067 +/- 0.0001 |
+
+PanEcho - ImageNet (same architecture), seeds 0, 1, 2 and mean:
+
+| Labels | Seed 0 | Seed 1 | Seed 2 | Mean |
+|---|---|---|---|---|
+| 10 % | +0.0160 | +0.0151 | +0.0187 | +0.0166 |
+| 25 % | +0.0122 | +0.0083 | +0.0107 | +0.0104 |
+| 50 % | +0.0044 | +0.0058 | +0.0049 | +0.0050 |
+| 100 % | +0.0012 | +0.0035 | +0.0020 | +0.0022 |
+
+The same difference by structure (4CH LV / myo / LA, 2CH LV / myo / LA):
+- 10 %: +0.009 / +0.012 / +0.024, +0.009 / +0.016 / +0.031
+- 25 %: +0.006 / +0.007 / +0.020, +0.007 / +0.006 / +0.017
+- 50 %: +0.003 / +0.004 / +0.012, +0.003 / +0.001 / +0.007
+- 100 %: +0.001 / -0.000 / +0.009, +0.000 / +0.000 / +0.003
+
+Other differences in mean Dice (mean over seeds) at 10 / 25 / 50 / 100 %:
+- DINOv3 - ImageNet: -0.0155 / -0.0099 / -0.0027 / -0.0038
+  (at 50 % by seed: -0.0084, +0.0010, -0.0006; not consistent there)
+- ConvNeXt ImageNet - PVTv2-RTA: -0.0018 / +0.0005 / +0.0024 / +0.0016
+- PVTv2-RTA - U-Net: +0.0156 / +0.0115 / +0.0088 / +0.0137
+- PanEcho - U-Net: +0.0305 / +0.0224 / +0.0162 / +0.0175
+
+What this shows:
+- The advantage of echo pretraining over ImageNet pretraining shrinks
+  monotonically as labels are added: 0.017, 0.010, 0.005, 0.002. It has the
+  same sign in all 12 seed-level comparisons. It is largest in the left atrium
+  at every label level and nearly absent for LV and myocardium at 100 %.
+- Label efficiency: PanEcho with 100 patients (0.9065) is above U-Net with 400
+  (0.8953) and within 0.003 of PVTv2-RTA with 400 (0.9090). PanEcho with 200
+  patients (0.9109) matches ImageNet ConvNeXt with 400 (0.9105).
+- U-Net from scratch gains almost nothing from 200 to 400 patients
+  (0.8947 -> 0.8953); the pretrained models still gain 0.002 to 0.006.
+- ImageNet ConvNeXt-Tiny and PVTv2-RTA are within 0.003 at every level.
+- DINOv3 in this setup is below ImageNet at low label counts and roughly equal
+  from 50 % up. Same caveat as before: untuned learning rate, different
+  library.
+
+Limits (unchanged): one nested family of patient subsets (`--subset-seed 0`);
+SD is over training seeds only; validation only; mild overfitting at 10 %.
+A repeat of 10 % with subset seeds 1, 2, 3 (Kaggle `echo-stage4-f10-subsets`)
+was started on 2026-12-11 to measure the effect of which patients are drawn.
+
+Numbers for all four levels: `results/stage4_summary.csv`,
+`results/stage4_per_run.csv` (60 runs).
+Raw outputs: `stage4_f25_results.zip`, `stage4_f50_results.zip`.
+
+### Known confound in the DINOv3 arm (found 2026-12-11)
+
+The ImageNet and PanEcho encoders are torchvision ConvNeXt-Tiny, which trains
+with stochastic depth (drop probability rising linearly to 0.1 over the 18
+blocks; checked with torchvision 0.29.2). The DINOv3 encoder is built through
+timm, whose default is no stochastic depth (checked with timm 1.0.31: no
+DropPath modules). So in every stage-3 and stage-4 run the DINOv3 arm had less
+regularisation than the other two, on top of its untuned learning rate. This
+may contribute to its deficit at low label counts; the size of the effect is
+not known. The PanEcho-versus-ImageNet comparison is not affected (same
+library, same settings).
+
+To do before any statement about DINOv3: rebuild that encoder with
+`drop_path_rate=0.1` and repeat at least 10 % and 100 % with seeds 0, 1, 2.
+Until then the DINOv3 numbers are reported as "this setup only".
+
+Other things the fine-tuning recipe does not include, by choice, so that only
+the pretraining source varies: frozen-encoder evaluation, adapters / LoRA,
+data augmentation, learning-rate schedule, weight decay, the temporal part of
+PanEcho, and end-systolic frames.
+
+### Stage 4-b: is the 10 % result specific to one draw of 40 patients?
+
+The 10 % experiment was repeated with three other patient subsets
+(`--subset-seed 1, 2, 3`, training seed 0; Kaggle `echo-stage4-f10-subsets`,
+version 1, code `8c92feb`, 15 runs, all complete). The four subsets are almost
+disjoint: any two share 2 to 4 of their 40 patients. Subset 0 below is the
+seed-0 run of the original 10 % experiment.
+
+Mean Dice (3 structures, both views), mean of the last five evaluations:
+
+| Subset | U-Net | PVTv2-RTA | ConvNeXt ImageNet | ConvNeXt PanEcho | ConvNeXt DINOv3 |
+|---|---|---|---|---|---|
+| 0 | 0.8581 | 0.8742 | 0.8729 | 0.8889 | 0.8655 |
+| 1 | 0.8513 | 0.8700 | 0.8741 | 0.8911 | 0.8633 |
+| 2 | 0.8631 | 0.8773 | 0.8793 | 0.8922 | 0.8587 |
+| 3 | 0.8490 | 0.8694 | 0.8747 | 0.8940 | 0.8628 |
+| Mean | 0.8554 | 0.8727 | 0.8752 | 0.8916 | 0.8626 |
+| SD over subsets | 0.0064 | 0.0037 | 0.0028 | 0.0022 | 0.0029 |
+
+Differences per subset (0, 1, 2, 3), mean, SD:
+- PanEcho - ImageNet: +0.0160, +0.0170, +0.0129, +0.0193; mean +0.0163, SD 0.0027
+- PanEcho - PVTv2-RTA: +0.0147, +0.0211, +0.0149, +0.0247; mean +0.0188
+- PanEcho - U-Net: +0.0308, +0.0398, +0.0291, +0.0450; mean +0.0362
+- DINOv3 - ImageNet: -0.0074, -0.0107, -0.0206, -0.0119; mean -0.0127
+- ConvNeXt ImageNet - PVTv2-RTA: -0.0013, +0.0040, +0.0019, +0.0053; mean +0.0025
+- PVTv2-RTA - U-Net: +0.0161, +0.0187, +0.0142, +0.0204; mean +0.0173
+
+What this shows:
+- The PanEcho advantage at 40 patients is not an accident of one draw: it is
+  +0.013 to +0.019 in four nearly disjoint subsets, PanEcho is ranked first in
+  all four, and the difference is positive in all six structure/view scores in
+  every subset.
+- Which 40 patients are drawn moves a model's score more than the training
+  seed does for the U-Net (SD 0.0064 over subsets vs 0.0016 over seeds) and
+  about as much for the others. PanEcho varies least (0.0022).
+- ImageNet ConvNeXt-Tiny vs PVTv2-RTA stays within 0.005 either way.
+
+Still not covered: the 50 validation patients are the same in every run, and
+only one training seed was used for subsets 1 to 3. DINOv3 numbers carry the
+stochastic-depth confound noted above.
+
+Numbers: `results/stage4_f10_subsets_per_run.csv`.
+Raw outputs: `stage4_f10_subsets_results.zip`.
+
+## Stage 5b: robustness to image perturbations (2026-12-15)
+
+No training. The saved last-epoch weights of 30 runs (5 models x 100 % and
+10 % labels x seeds 0, 1, 2; from `echo-stage3` and `echo-stage4-f10`) were
+evaluated on the 100 validation images under 45 perturbations from
+`evaluation/perturbations.py` (13 perturbations: intensity, artifact,
+geometry) plus the unchanged images. Script: `evaluate_robustness.py`,
+commit `82f2dcf`, Kaggle notebook `echo-stage5b`. Summary in
+`results/stage5b_summary.csv`. "Drop" = Dice on unchanged images minus Dice
+on changed images, computed per seed (paired) and then averaged.
+
+Encoder audit (printed by `--audit-encoders` on Kaggle): ImageNet and
+PanEcho encoders both have stochastic depth in 18 layers, 0 to 0.1; the
+DINOv3 (timm) encoder has none. This confirms the DINOv3 confound noted
+above and shows that the PanEcho vs ImageNet comparison is not affected by it.
+
+Unchanged images, mean Dice (last-epoch weights, so close to but not equal
+to the stage 3 / 4 numbers, which are means of epochs 26-30):
+
+| Model | 100 % | 10 % |
+|---|---|---|
+| U-Net | 0.8995 | 0.8599 |
+| PVTv2-RTA | 0.9094 | 0.8758 |
+| ConvNeXt-ImageNet | 0.9122 | 0.8731 |
+| ConvNeXt-PanEcho | 0.9137 | 0.8907 |
+| ConvNeXt-DINOv3 | 0.9083 | 0.8581 |
+
+Mean drop over all 45 conditions: 100 % U-Net 0.041, PVT 0.029,
+ImageNet 0.024, PanEcho 0.024, DINOv3 0.026; 10 % U-Net 0.057, PVT 0.033,
+ImageNet 0.027, PanEcho 0.025, DINOv3 0.035. On average PanEcho and
+ImageNet are equally robust; the differences are in specific conditions.
+
+Observations:
+- U-Net (trained from scratch) is far more sensitive to brightness than the
+  pretrained models: gain -12 dB drop 0.148 / 0.182 (100 % / 10 %) against
+  0.007 to 0.020 for the others; TGC +18 dB 0.135 / 0.162 against 0.006 to
+  0.021; dynamic range 30 dB 0.071 / 0.081 against 0.005 to 0.016.
+- Geometric changes hurt every model: imaging depth 0.55, in-plane rotation
+  +/-15 degrees and sector width 0.70 give drops of 0.04 to 0.30.
+- DINOv3 at 10 % is the most sensitive ConvNeXt to rotation (drop 0.118 at
+  -15 degrees, PanEcho 0.051). May be linked to its missing stochastic depth;
+  stage 5e will tell.
+
+PanEcho minus ImageNet difference in drop, paired over the 50 validation
+patients (bootstrap, 2000 resamples, 95 % CI; negative = PanEcho drops less).
+For this test the per-image Dice is the mean of the three structures, which
+differs slightly from the headline "mean" (mean over structures and views of
+per-view means):
+
+| Condition | 100 % | 10 % |
+|---|---|---|
+| shadow 30 dB | -0.030 [-0.038, -0.022] | -0.030 [-0.039, -0.022] |
+| reduced SNR 44 dB | -0.010 [-0.022, +0.002] | -0.045 [-0.069, -0.023] |
+| reduced SNR 52 dB | +0.001 [-0.005, +0.007] | -0.019 [-0.035, -0.005] |
+| gain -12 dB | +0.002 [-0.001, +0.004] | -0.012 [-0.016, -0.007] |
+| TGC +18 dB | -0.000 [-0.003, +0.002] | -0.013 [-0.018, -0.008] |
+| pixel resolution 112 | +0.014 [+0.008, +0.021] | +0.017 [+0.008, +0.027] |
+| speckle smoothing 1.0 | +0.022 [+0.014, +0.030] | +0.005 [-0.004, +0.015] |
+| imaging depth 0.55 | +0.011 [+0.001, +0.020] | +0.001 [-0.011, +0.013] |
+
+Limits of this result:
+- These eight conditions were chosen AFTER looking at the full table of
+  45 conditions x 2 label fractions (90 comparisons). Some of these intervals
+  will exclude zero by chance. The result treated as robust is only what has
+  the same sign and excludes zero at both label fractions: PanEcho drops less
+  under acoustic shadow, and more under lower pixel resolution. The others are
+  hypotheses for stage 5c, not findings.
+- Same 50 validation patients as every earlier design choice.
+- dB values are nominal, under an assumed 60 dB display range (uncalibrated).
+- Possible explanations (pretraining makes models less dependent on absolute
+  brightness; PanEcho relies on fine speckle texture that is lost when the
+  image is smoothed or downsampled) are not tested here.
+## Stage 5e: DINOv3 re-run with stochastic depth (2026-12-17)
+
+Question: the stage 5b audit confirmed that the DINOv3 (timm) encoder had
+trained without stochastic depth, while the ImageNet and PanEcho encoders
+had it (0 to 0.1 over 18 blocks). Was that why DINOv3 scored lowest?
+
+Change: `--drop-path-rate 0.1` for `convnext_dinov3` (commit `a68fd55`);
+everything else identical to stages 3 and 4 (30 epochs x 100 steps, same
+learning rates, seeds 0, 1, 2, subset seed 0). Kaggle notebook
+`echo-stage5e`, 6 runs. Per-run numbers, with the 6 earlier DINOv3 runs for
+comparison, in `results/stage5e_per_run.csv`.
+
+Validation mean Dice (mean of epochs 26-30, then mean +/- SD over 3 seeds):
+
+| Model | 10 % (40 patients) | 100 % (400 patients) |
+|---|---|---|
+| DINOv3, no stochastic depth (stages 3 / 4) | 0.8583 +/- 0.0063 | 0.9067 +/- 0.0001 |
+| DINOv3, stochastic depth 0.1 | 0.8632 +/- 0.0071 | 0.9027 +/- 0.0011 |
+| ImageNet (for reference) | 0.8738 +/- 0.0028 | 0.9105 +/- 0.0008 |
+| PanEcho (for reference) | 0.8905 +/- 0.0016 | 0.9127 +/- 0.0006 |
+
+With minus without stochastic depth, seed by seed: 10 % +0.0015, +0.0115,
++0.0015 (mean +0.005); 100 % -0.0049, -0.0043, -0.0028 (mean -0.004).
+
+Reading:
+- The missing stochastic depth does not explain why DINOv3 is below
+  ImageNet. With it, DINOv3 is still below ImageNet at both label levels,
+  and the order PanEcho > ImageNet > DINOv3 is unchanged.
+- At 10 % the change is positive in all three seeds but two of the three
+  differences are about 0.001, inside the seed-to-seed spread (SD 0.006 to
+  0.007); it is not counted as an improvement.
+- At 100 % it is slightly worse in all three seeds. The new runs are also
+  lower at epochs 6-10 (mean 0.8956 against 0.9001) and have a higher
+  training loss over epochs 26-30 (0.064 to 0.072 against 0.052 to 0.056),
+  which would fit slower convergence within the fixed 3000 steps; this was
+  not tested.
+
+Limits: three seeds; same 50 validation patients; the DINOv3 learning rate
+is still the shared, untuned 1e-4. The statement supported here is "DINOv3
+is lower in this setup, and stochastic depth is not the reason", not
+"DINOv3 features are worse for echocardiography". The frozen-encoder run
+(stage 5d) addresses the features question more directly.
+
+## Stage 5d: frozen encoder, only the decoder trained (2026-12-18)
+
+Question: how good are the pretrained features as they are, without
+fine-tuning? And, after stage 5e: is DINOv3 lower because of its features or
+because of how it responds to our fine-tuning recipe?
+
+Change: `--freeze-encoder` (commit `4f96ab5`). The encoder weights are not
+updated and the encoder stays in evaluation mode during training, so
+stochastic depth is off for all three encoders alike. Only the decoder
+(10.5 M of 38.3 M parameters) is trained, with the same recipe as before
+(30 epochs x 100 steps, decoder learning rate 1e-3, seeds 0, 1, 2, subset
+seed 0). Kaggle notebook `echo-stage5d`, 18 runs. Per-run numbers, with the
+18 fine-tuned runs of stages 3 and 4 for comparison, in
+`results/stage5d_per_run.csv`.
+
+Validation mean Dice (mean of epochs 26-30, then mean +/- SD over 3 seeds):
+
+| Encoder | 10 % frozen | 10 % fine-tuned | 100 % frozen | 100 % fine-tuned |
+|---|---|---|---|---|
+| PanEcho | 0.8819 +/- 0.0013 | 0.8905 +/- 0.0016 | 0.9045 +/- 0.0011 | 0.9127 +/- 0.0006 |
+| ImageNet | 0.8621 +/- 0.0020 | 0.8738 +/- 0.0028 | 0.8992 +/- 0.0008 | 0.9105 +/- 0.0008 |
+| DINOv3 | 0.8577 +/- 0.0033 | 0.8583 +/- 0.0063 | 0.8973 +/- 0.0014 | 0.9067 +/- 0.0001 |
+
+Differences between encoders, seed by seed (frozen), with the fine-tuned
+mean difference for comparison:
+
+| Difference | 10 % frozen | 10 % fine-tuned | 100 % frozen | 100 % fine-tuned |
+|---|---|---|---|---|
+| PanEcho - ImageNet | +0.0208, +0.0164, +0.0224 (mean +0.0199) | +0.0166 | +0.0051, +0.0038, +0.0070 (mean +0.0053) | +0.0022 |
+| DINOv3 - ImageNet | -0.0067, -0.0061, -0.0003 (mean -0.0044) | -0.0155 | -0.0033, -0.0030, +0.0006 (mean -0.0019) | -0.0038 |
+
+Frozen minus fine-tuned, mean over seeds: ImageNet -0.0118 (10 %) and
+-0.0114 (100 %); PanEcho -0.0085 and -0.0083; DINOv3 -0.0006 and -0.0094.
+
+Reading:
+- The PanEcho advantage is in the pretrained features themselves: it is
+  present with a frozen encoder in all six seed comparisons, and it is larger
+  frozen than fine-tuned at both label levels. Fine-tuning narrows the gap.
+- Frozen DINOv3 features are close to ImageNet features (within 0.002 to
+  0.004 on average; one of three seeds shows no difference at each label
+  level). The large DINOv3 deficit at 10 % in stages 3 / 4 (-0.016) therefore
+  comes mostly from fine-tuning, not from the features: at 10 % fine-tuning
+  did not improve DINOv3 on average (per seed -0.011, +0.002, +0.007 frozen
+  minus fine-tuned), while it improved ImageNet by 0.012 and PanEcho by 0.009.
+  Why is not tested; the shared encoder learning rate (1e-4) is the obvious
+  candidate.
+- Freezing costs ImageNet and PanEcho about 0.01 at both label levels. A
+  frozen PanEcho encoder with 40 patients (0.8819) is above a fine-tuned
+  ImageNet encoder with 40 patients (0.8738).
+
+Limits: this is "frozen encoder + trainable decoder", not a linear probe;
+the 10.5 M-parameter decoder can compensate for part of a difference between
+features. Three seeds; same 50 validation patients. PanEcho is supervised
+multi-task pretraining on echo labels that include chamber size and function,
+so "better features" here is not a statement about self-supervised echo
+models.
+
+## Stage 5a (reduced): per-patient comparison on unchanged images (2026-12-18)
+
+No new runs. Uses the per-image Dice on the unchanged validation images that
+the stage 5b evaluation already produced (30 runs, last-epoch weights). For
+each of the 50 validation patients the Dice is averaged over the three
+structures, both views and the three seeds; differences between models are
+then paired by patient and their 95 % interval comes from a bootstrap over
+patients (10,000 resamples; interval ends are stable to about 0.0002).
+Per-patient values in `results/stage5a_per_patient.csv`.
+
+PanEcho minus ImageNet (same architecture):
+
+| Labels | Mean difference | 95 % CI | PanEcho better in |
+|---|---|---|---|
+| 10 % (40 patients) | +0.0176 | [+0.013, +0.023] | 43 of 50 patients |
+| 100 % (400 patients) | +0.0016 | [-0.001, +0.004] | 30 of 50 patients |
+
+- With 10 % of the labels the PanEcho advantage is clear across patients,
+  and present in every structure (LV +0.010, myocardium +0.016, left atrium
+  +0.028; all intervals exclude zero).
+- With all labels the difference between PanEcho and ImageNet cannot be
+  distinguished from zero across patients. The earlier statement "+0.0022,
+  same sign in all three seeds" (stage 3) shows that the difference is stable
+  over training seeds, not that it holds over patients. Only the left atrium
+  keeps a small difference (+0.006, CI [+0.002, +0.010]).
+- DINOv3 minus ImageNet: -0.015 [-0.021, -0.010] at 10 %; -0.004
+  [-0.008, -0.000] at 100 %.
+
+Where the 10 % advantage sits (exploratory; the grouping was chosen after
+seeing the data). Patients are ranked by the U-Net's Dice, a model that is
+not part of the comparison:
+
+| Group | U-Net Dice | PanEcho - ImageNet |
+|---|---|---|
+| hardest 10 patients | 0.797 | +0.026 |
+| middle 30 | 0.865 | +0.019 |
+| easiest 10 | 0.908 | +0.004 |
+
+Spearman correlation between U-Net Dice and the PanEcho gain: -0.37
+(p = 0.009). Lowest patient-level Dice: PanEcho 0.804, ImageNet 0.761, U-Net
+0.739. SD across patients: PanEcho 0.025, ImageNet 0.035, U-Net 0.042. So at
+10 % echo pretraining mainly lifts the hard cases. At 100 % there is no such
+pattern (Spearman +0.10, p = 0.50).
+
+Limits: last-epoch weights, not the mean of epochs 26-30; per-image Dice is
+the mean of the three structures; the same 50 validation patients as every
+other stage, so the interval describes these patients, not another hospital.
+
+## Scope decision (2026-12-18): what was not done, and why
+
+After stages 5a, 5b, 5d and 5e, further experiments on CAMUS alone add
+little: every result so far rests on the same 50 validation patients from one
+hospital and one scanner model. The remaining effort goes to one external
+validation (stage 6, EchoNet-Dynamic) and to the write-up (stage 7).
+
+Not done:
+- Training with the stage 5b perturbations as augmentation (planned as 5c).
+  Left as possible future work; about 4.5 GPU hours and new training code.
+- Paired test on simulated rib reverberation (planned as 5f, syntheticCAMUS,
+  Evain et al. 2022). Dropped: about 12 GB of data, no stated licence, the
+  virtual patients are derived from CAMUS patients whose ids are unknown (so
+  some may be in the training set), and the result would be a side note.
+- Image-quality proxies per image (contrast, speckle size, depth gain) in
+  stage 5a. Dropped in favour of the per-patient comparison above.
+- Synthetic wall dropout and synthetic reverberation (written, tested, then
+  taken out of the perturbation list; see stage 5b).
+- Tuning the DINOv3 learning rate. Stage 5d suggests fine-tuning, not the
+  features, is where DINOv3 falls behind; this was not followed up.
+
+## Stage 6a: retraining on ED + ES frames (2026-12-22)
+
+Why. Stage 6 scores the left ventricle at end-diastole (ED) and end-systole
+(ES) on another dataset by segmenting each frame directly. Every model so far
+was trained on ED frames only. The original pipeline of this repository does
+not segment ES at all: it segments ED and carries that mask to ES by
+registration, and its README reports that segmenting ES directly with the
+ED-trained U-Net gave a similar mean Dice but about twice the spread, with
+failures bad enough to give impossible ejection fractions. Registration is not
+practical for 30 models x 1,277 videos and would mix registration error into a
+comparison of encoders, so the models were retrained with ES frames included.
+
+What changed. `data/preprocess.py` can write a second cache,
+`data/processed_edes/`, built by `data/run_preprocessing_edes.py`: training
+1,600 files and validation 200 (400 and 50 patients x 2 views x 2 phases). ED
+files keep their old names and are identical to the old cache (900 files
+compared, none different); ES files end in `_ES.npz`. `train.py` is unchanged:
+it trains on every file, and its per-view validation filter still selects ED
+only, so the logged Dice has the same definition as in stages 3 to 5.
+
+"10 %" still means 40 patients, but 160 images instead of 80. The number of
+optimiser steps is unchanged (30 epochs x 100 steps). The new 10 % numbers
+therefore compare models with each other; they are not the old 10 % numbers at
+the same label budget.
+
+Runs. 5 models x 2 label fractions x 3 seeds = 30 runs, code `53353e9`, 7.25
+GPU hours. Mean Dice over the three structures and both views on the 50
+validation patients, ED frames, mean of epochs 26-30, mean +/- SD over seeds.
+Per-run values in `results/stage6_train_per_run.csv`.
+
+| Model | 10 %, ED + ES | 10 %, ED only (stage 4) | 100 %, ED + ES | 100 %, ED only (stage 3) |
+|---|---|---|---|---|
+| U-Net | 0.8685 +/- 0.0014 | 0.8600 | 0.9014 +/- 0.0015 | 0.8953 |
+| PVTv2-RTA | 0.8830 +/- 0.0033 | 0.8756 | 0.9088 +/- 0.0021 | 0.9090 |
+| ConvNeXt-T, ImageNet | 0.8810 +/- 0.0012 | 0.8738 | 0.9094 +/- 0.0005 | 0.9105 |
+| ConvNeXt-T, PanEcho | 0.8980 +/- 0.0006 | 0.8905 | 0.9129 +/- 0.0005 | 0.9127 |
+| ConvNeXt-T, DINOv3 | 0.8729 +/- 0.0036 | 0.8583 | 0.9027 +/- 0.0052 | 0.9067 |
+
+- Adding ES frames did not cost ED accuracy. At 10 % every model improved
+  (+0.007 to +0.015; all 15 seed-level differences positive). At 100 % the
+  pretrained models are unchanged within about 0.001, except DINOv3 (-0.004,
+  seeds +0.001, -0.004, -0.009); the U-Net improved by +0.006.
+- The stage 3 and 4 finding repeats on independently retrained models.
+  PanEcho minus ImageNet: +0.0171 at 10 % (seeds +0.018, +0.016, +0.017) and
+  +0.0035 at 100 % (+0.0035 in each seed). DINOv3 minus ImageNet: -0.008 at
+  10 % and -0.007 at 100 %, with seeds from -0.001 to -0.012.
+
+## Stage 6b: ED and ES on the CAMUS validation patients (2026-12-22)
+
+`evaluate_phases.py` scores the 30 last-epoch models on the 200 validation
+images, 100 per phase. Its ED mean equals the ED mean in the training log for
+every run (largest difference 0.00005), which confirms that the weights
+downloaded from Kaggle are the ones the logs describe. Per-run values in
+`results/stage6_phases_per_run.csv`.
+
+Left ventricle Dice, mean over seeds. "SD" is over the 100 images of a run,
+"lowest" is the worst single image, both averaged over the three seeds.
+
+| Model | Labels | ED | ED SD | ED lowest | ES | ES SD | ES lowest |
+|---|---|---|---|---|---|---|---|
+| U-Net | 10 % | 0.930 | 0.035 | 0.79 | 0.903 | 0.064 | 0.61 |
+| PVTv2-RTA | 10 % | 0.938 | 0.030 | 0.81 | 0.910 | 0.055 | 0.65 |
+| ConvNeXt-T, ImageNet | 10 % | 0.933 | 0.027 | 0.84 | 0.908 | 0.060 | 0.58 |
+| ConvNeXt-T, PanEcho | 10 % | 0.946 | 0.019 | 0.89 | 0.917 | 0.051 | 0.64 |
+| ConvNeXt-T, DINOv3 | 10 % | 0.930 | 0.028 | 0.85 | 0.904 | 0.055 | 0.62 |
+| U-Net | 100 % | 0.941 | 0.028 | 0.84 | 0.917 | 0.051 | 0.66 |
+| PVTv2-RTA | 100 % | 0.950 | 0.021 | 0.89 | 0.926 | 0.046 | 0.67 |
+| ConvNeXt-T, ImageNet | 100 % | 0.951 | 0.021 | 0.87 | 0.927 | 0.049 | 0.64 |
+| ConvNeXt-T, PanEcho | 100 % | 0.952 | 0.021 | 0.88 | 0.930 | 0.042 | 0.72 |
+| ConvNeXt-T, DINOv3 | 100 % | 0.947 | 0.030 | 0.75 | 0.925 | 0.047 | 0.69 |
+
+- ES is learned: LV Dice at ES is 0.90 to 0.93.
+- ES stays less reliable than ED. Its mean is 0.02 to 0.03 lower and its
+  spread over images about twice as large (0.040 to 0.077 against 0.019 to
+  0.039), in all 30 runs. Training on ES did not remove this.
+- No model fails outright: the worst single ES image over all 30 runs scores
+  0.51.
+- PanEcho minus ImageNet on ES: +0.009 at 10 % (seeds +0.005, +0.012,
+  +0.011), +0.004 at 100 % (+0.001, +0.004, +0.007).
+- For orientation only: the README gives 0.916 +/- 0.032 for the ES mask
+  propagated by registration from a perfect ED mask. The U-Net here reaches
+  0.917 +/- 0.051 by segmenting ES directly. The two were not measured on the
+  same set of images, so this is not a paired comparison; it agrees with the
+  earlier observation that direct ES segmentation matches registration on
+  average and is more variable.
+
+Limits. Last-epoch weights, not the mean of epochs 26-30. The same 50
+validation patients as every other stage. The SD and the lowest value describe
+single images, not patients. Stage 6 measures segmentation at ED and ES; it
+does not test the ED + registration pipeline, and an ejection fraction taken
+from two directly segmented frames should be expected to be noisier than the
+Dice values suggest, because the ES error is the larger one.
+
+## Stage 6d: prediction, written before the EchoNet-Dynamic test split is opened (2026-12-23)
+
+Committed before any model has seen an EchoNet-Dynamic video; the commit date
+is the record of that. EchoNet-Dynamic itself (Stanford) is not in PanEcho's
+pretraining data: PanEcho was developed on Yale-New Haven Health System
+echocardiograms from 2016-2022, with other cohorts used for validation only.
+
+What is measured. Left-ventricle Dice on the 1,277 TEST videos, at the ED and
+ES traced frames, for the 30 models of stage 6a (last-epoch weights). A model's
+score is the mean over videos; a model type's score is the mean over its three
+seeds. No image normalisation, flipping or tuning for EchoNet; no model is
+retrained. The TRAIN-split checks (`check_echonet.py`) found the left ventricle
+in the same position and orientation as in CAMUS, so no flipping is needed.
+
+Primary number: LV Dice averaged over ED and ES.
+Primary comparison: PanEcho minus ImageNet at 10 %, paired by video, 95 %
+bootstrap interval over videos. Everything else is secondary.
+
+Predictions.
+1. Every model scores lower on EchoNet than on CAMUS validation (CAMUS LV:
+   ED 0.93-0.95, ES 0.90-0.93).
+2. ES stays below ED for every model.
+3. The U-Net loses more than the pretrained models (EchoNet input is about one
+   third darker, 0.130 against 0.193; stage 5b showed the U-Net is the
+   brightness-sensitive model).
+4. At 10 %, PanEcho beats ImageNet (interval above zero).
+5. At 100 %, PanEcho and ImageNet are not distinguishable, or ImageNet is
+   ahead: EchoNet frames are 112 x 112, and stage 5b showed PanEcho loses more
+   at that resolution.
+
+Acceptance threshold. The transfer is called successful if the best 100 %
+model reaches LV Dice >= 0.85 at ED and >= 0.80 at ES. Below that, the result
+is reported as a failure to transfer; causes are investigated only after the
+result is written down, and any re-run is labelled as done after seeing the
+test set.
+
+Reported alongside. Number of test videos without two tracings, and with a
+frame size other than 112 x 112 (none are excluded). EF as a secondary result:
+from predicted and from reference masks with the same single-plane area-length
+formula, reported as mean absolute difference and correlation.
+
+## Stage 6e: result on the EchoNet-Dynamic test split (2026-12-25)
+
+Run once, after the prediction (stage 6d, commit `c0d43fd`). 1,277 test
+videos, 1,276 evaluated (one has no tracing; none unreadable; all 112 x 112).
+LV Dice, mean over three seeds; in brackets the drop from CAMUS validation
+(stage 6b). Per-run means in `results/stage6_test_summary.csv`; per-video
+values stay outside the repository (data terms). Script: `evaluate_echonet.py`.
+
+| Model | 10 %: ED / ES | 10 %: seed range | 100 %: ED / ES | 100 %: seed range |
+|---|---|---|---|---|
+| U-Net | 0.553 / 0.515 (-0.38) | 0.26 - 0.69 | 0.706 / 0.660 (-0.24) | 0.50 - 0.80 |
+| PVTv2-RTA | 0.794 / 0.733 (-0.15) | 0.72 - 0.79 | 0.864 / 0.837 (-0.09) | 0.83 - 0.88 |
+| ConvNeXt-T, ImageNet | 0.780 / 0.759 (-0.15) | 0.64 - 0.86 | 0.876 / 0.851 (-0.08) | 0.85 - 0.88 |
+| ConvNeXt-T, PanEcho | 0.882 / 0.862 (-0.06) | 0.865 - 0.877 | 0.895 / 0.872 (-0.06) | 0.879 - 0.889 |
+| ConvNeXt-T, DINOv3 | 0.871 / 0.843 (-0.06) | 0.84 - 0.87 | 0.902 / 0.871 (-0.05) | 0.880 - 0.893 |
+
+(Seed range: per-seed LV Dice averaged over ED and ES.)
+
+Against the prediction:
+- Acceptance threshold met: the best 100 % model (DINOv3) reaches 0.902 at ED
+  and 0.871 at ES.
+- 1 (all lower than on CAMUS): confirmed, drops of 0.05 to 0.38.
+- 2 (ES below ED): confirmed for every model type.
+- 3 (U-Net loses most): confirmed, by a wide margin.
+- 4 (PanEcho > ImageNet at 10 %): confirmed. +0.103, 95 % interval over
+  videos [+0.099, +0.106]; per seed +0.24, +0.07, +0.006.
+- 5 (PanEcho not ahead of ImageNet at 100 %): not confirmed. PanEcho is ahead,
+  +0.020 [+0.017, +0.023]; per seed +0.032, +0.017, +0.011.
+
+What this adds to the CAMUS results:
+- On a second hospital the choice of encoder matters far more than on CAMUS:
+  differences between models reach 0.35, against 0.01 to 0.02 on CAMUS
+  validation.
+- Seed-to-seed spread, about 0.002 on CAMUS, becomes large out of domain for
+  the U-Net (0.26 to 0.69 at 10 %), ImageNet (0.64 to 0.86 at 10 %) and
+  PVTv2-RTA, but stays small for PanEcho (0.012 at 10 %). Models that look
+  equivalent on the source hospital can differ widely on another, and
+  echocardiography pretraining reduced that risk here.
+- DINOv3, the lowest pretrained model on CAMUS, is level with PanEcho on
+  EchoNet at 100 %.
+- EF (secondary), single-plane area-length on predicted vs reference masks:
+  median absolute difference about 11 to 17 points for the pretrained ConvNeXt
+  models, much worse for the U-Net. EF from two directly segmented frames is
+  not reliable here, as stage 6b anticipated.
+
+Limits. The bootstrap interval resamples videos, not training seeds; with
+three seeds the size of the 10 % difference depends strongly on one ImageNet
+seed that failed on EchoNet. EchoNet input is darker and 112 x 112; neither was
+corrected, by design. Tracing conventions differ between datasets, which lowers
+every model's Dice by an unknown common amount. One external dataset, apical
+four-chamber only.

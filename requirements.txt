@@ -8,3 +8,5 @@ torchvision
 timm
 onnx
 onnxruntime
+pandas
+opencv-python-headless

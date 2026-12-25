@@ -2,6 +2,7 @@
 data/raw/
 data/CAMUS*/
 data/processed/
+data/processed_edes/
 *.nii
 *.nii.gz
 *.mhd
@@ -23,3 +24,5 @@ checkpoints/
 
 # OS
 .DS_Store
+# Training run outputs (train.py)
+runs/
