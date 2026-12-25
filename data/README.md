@@ -42,3 +42,15 @@ The dataset authors require citation of:
 > S. Leclerc, E. Smistad, J. Pedrosa, A. Ostvik, et al., "Deep Learning for Segmentation
 > using an Open Large-Scale Dataset in 2D Echocardiography," IEEE Transactions on Medical
 > Imaging, vol. 38, no. 9, pp. 2198-2210, Sept. 2019.
+
+## EchoNet-Dynamic (external test set, Part 1)
+
+Used only for the one-time external test (stage 6). It is available from
+Stanford AIMI after accepting their research use agreement, which allows
+personal, non-commercial research use and prohibits redistribution of any part
+of the dataset or of the download link. Cite: EchoNet-Dynamic dataset,
+https://doi.org/10.71718/yqp5-y078, and Ouyang et al., Nature 2020.
+
+Keep it outside the repository (the scripts take its folder as `--root`). The
+evaluation script writes per-video results only to a folder outside the
+repository and refuses one inside it; only per-run means are committed.
